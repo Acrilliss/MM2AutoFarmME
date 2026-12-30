@@ -1,238 +1,3652 @@
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
-local VirtualUser = game:GetService("VirtualUser")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ContextActionService = game:GetService("ContextActionService")
+local Lighting = game:GetService("Lighting")
+local HttpService = game:GetService("HttpService")
+local GuiService = game:GetService("GuiService")
+local TextService = game:GetService("TextService")
+
+-- ============================================================
+-- 0. Встроенный модуль Shared (переводы, цвета, настройки)
+-- ============================================================
+
+local Shared = (function()
+--[[
+	MiniMenuShared (ModuleScript in ReplicatedStorage)
+
+	Общие данные и чистые функции для клиента и сервера:
+	- версия и имена DataStore/удалённых объектов;
+	- настройки по умолчанию, пресеты и переводы;
+	- валидация настроек;
+	- функции работы с цветом (HEX, HSV, контрастный текст).
+]]
+
+local Shared = {}
+
+Shared.VERSION = "0.3.7"
+
+Shared.REMOTE_FOLDER_NAME = "MiniMenuRemotes"
+Shared.GET_SETTINGS_NAME = "GetSettings"
+Shared.SAVE_SETTINGS_NAME = "SaveSettings"
+
+Shared.DATASTORE_NAME = "MiniMenuSettings_v1"
+Shared.DATASTORE_KEY_PREFIX = "User_"
+
+-- Задержка на клиенте перед отправкой сохранения (сек).
+Shared.SAVE_DEBOUNCE = 0.35
+-- Минимальный интервал между записями в DataStore для одного игрока (сек).
+Shared.MIN_SAVE_INTERVAL = 1.0
+
+Shared.DEFAULT_SETTINGS = {
+	accent = "#000000", -- чёрный цвет меню по умолчанию
+	language = "en", -- английский по умолчанию; сохранённые настройки переопределяют язык
+}
+
+Shared.PRESETS = {
+	"#8B5CF6", -- фиолетовый
+	"#3B82F6", -- синий
+	"#22D3EE", -- голубой
+	"#10B981", -- изумрудный
+	"#F97316", -- оранжевый
+	"#EC4899", -- розовый
+}
+
+Shared.LANGUAGES = { "ru", "en", "uk" }
+
+Shared.LANGUAGE_OPTIONS = {
+	{ code = "ru", label = "Русский" },
+	{ code = "en", label = "English" },
+	{ code = "uk", label = "Українська" },
+}
+
+Shared.STRINGS = {
+	ru = {
+		title = "Loneliness Script",
+		["tabs.home"] = "Главная",
+		["tabs.pulse"] = "Pulse FARM",
+		["tabs.legit"] = "Legit Farm",
+		["tabs.other"] = " Другие скрипты",
+		["tabs.settings"] = "Настройки",
+		["tabs.social"] = "Соц сети",
+		menuButton = "Меню",
+		["hint.bugReport"] = "Нашли ошибку или баг? Напишите нам в Discord: acrilliss, сообщения принимаются 24/7",
+
+		["status.saved"] = "Сохранено",
+		["status.saving"] = "Сохранение…",
+		["status.error"] = "Не удалось сохранить",
+		["status.sessionOnly"] = "Только на эту сессию",
+
+		["color.title"] = "Цвет меню",
+		["color.hint"] = "Акцент для вкладок, переключателей и ползунков",
+		["color.custom"] = "Свой цвет",
+		["slider.hue"] = "Тон",
+		["slider.saturation"] = "Насыщенность",
+		["slider.brightness"] = "Яркость",
+
+		["language.title"] = "Язык",
+		["language.hint"] = "Язык интерфейса меняется сразу",
+
+		["egg.title"] = "Ошибка",
+		["egg.body"] = "Бля а может хавтит дрочить эту ебанную кнопку далбаеб??",
+	},
+	en = {
+		title = "Loneliness Script",
+		["tabs.home"] = "Home",
+		["tabs.pulse"] = "Pulse FARM",
+		["tabs.legit"] = "Legit Farm",
+		["tabs.other"] = "Other scripts",
+		["tabs.settings"] = "Settings",
+		["tabs.social"] = "Socials",
+		menuButton = "Menu",
+		["hint.bugReport"] = "Found a bug? Message us on Discord: acrilliss, messages are accepted 24/7",
+
+		["status.saved"] = "Saved",
+		["status.saving"] = "Saving…",
+		["status.error"] = "Couldn't save",
+		["status.sessionOnly"] = "This session only",
+
+		["color.title"] = "Menu color",
+		["color.hint"] = "Accent for tabs, switches, and sliders",
+		["color.custom"] = "Custom color",
+		["slider.hue"] = "Hue",
+		["slider.saturation"] = "Saturation",
+		["slider.brightness"] = "Brightness",
+
+		["language.title"] = "Language",
+		["language.hint"] = "Interface language changes instantly",
+
+		["egg.title"] = "Error",
+		["egg.body"] = "Бля а может хавтит дрочить эту ебанную кнопку далбаеб??",
+	},
+	uk = {
+		title = "Loneliness Script",
+		["tabs.home"] = "Головна",
+		["tabs.pulse"] = "Pulse FARM",
+		["tabs.legit"] = "Legit Farm",
+		["tabs.other"] = "Інші скрипти",
+		["tabs.settings"] = "Налаштування",
+		["tabs.social"] = "Соцмережі",
+		menuButton = "Меню",
+		["hint.bugReport"] = "Знайшли помилку або баг? Напишіть нам у Discord: acrilliss, повідомлення приймаються 24/7",
+
+		["status.saved"] = "Збережено",
+		["status.saving"] = "Збереження…",
+		["status.error"] = "Не вдалося зберегти",
+		["status.sessionOnly"] = "Лише на цю сесію",
+
+		["color.title"] = "Колір меню",
+		["color.hint"] = "Акцент для вкладок, перемикачів і повзунків",
+		["color.custom"] = "Свій колір",
+		["slider.hue"] = "Тон",
+		["slider.saturation"] = "Насиченість",
+		["slider.brightness"] = "Яскравість",
+
+		["language.title"] = "Мова",
+		["language.hint"] = "Мова інтерфейсу змінюється одразу",
+
+		["egg.title"] = "Помилка",
+		["egg.body"] = "Бля а может хавтит дрочить эту ебанную кнопку далбаеб??",
+	},
+}
+
+local DARK_TEXT = Color3.fromRGB(11, 16, 32)
+local WHITE = Color3.new(1, 1, 1)
+
+function Shared.isValidLanguage(language)
+	return type(language) == "string" and Shared.STRINGS[language] ~= nil
+end
+
+function Shared.translate(language, key)
+	local languageStrings = Shared.STRINGS[language] or Shared.STRINGS.ru
+	return languageStrings[key] or Shared.STRINGS.ru[key] or key
+end
+
+-- Приводит цвет к виду "#RRGGBB". Возвращает nil, если строка не является HEX-цветом.
+function Shared.normalizeHex(value)
+	if type(value) ~= "string" then
+		return nil
+	end
+	local trimmed = string.match(value, "^%s*(.-)%s*$")
+	if not string.match(trimmed, "^#?%x%x%x%x%x%x$") then
+		return nil
+	end
+	if string.sub(trimmed, 1, 1) ~= "#" then
+		trimmed = "#" .. trimmed
+	end
+	return string.upper(trimmed)
+end
+
+function Shared.sanitizeSettings(raw, fallback)
+	local base = fallback or Shared.DEFAULT_SETTINGS
+	local result = {
+		accent = Shared.normalizeHex(base.accent) or Shared.DEFAULT_SETTINGS.accent,
+		language = Shared.isValidLanguage(base.language) and base.language or Shared.DEFAULT_SETTINGS.language,
+	}
+
+	if type(raw) == "table" then
+		local accent = Shared.normalizeHex(raw.accent)
+		if accent then
+			result.accent = accent
+		end
+		if Shared.isValidLanguage(raw.language) then
+			result.language = raw.language
+		end
+	end
+
+	return result
+end
+
+function Shared.settingsEqual(a, b)
+	return type(a) == "table"
+		and type(b) == "table"
+		and a.accent == b.accent
+		and a.language == b.language
+end
+
+function Shared.hexToColor3(hex)
+	local normalized = Shared.normalizeHex(hex) or Shared.DEFAULT_SETTINGS.accent
+	return Color3.fromHex(normalized)
+end
+
+function Shared.color3ToHex(color)
+	local r = math.clamp(math.floor(color.R * 255 + 0.5), 0, 255)
+	local g = math.clamp(math.floor(color.G * 255 + 0.5), 0, 255)
+	local b = math.clamp(math.floor(color.B * 255 + 0.5), 0, 255)
+	return string.format("#%02X%02X%02X", r, g, b)
+end
+
+-- Возвращает h (0..1), s (0..1), v (0..1).
+function Shared.rgbToHsv(r, g, b)
+	local maximum = math.max(r, g, b)
+	local minimum = math.min(r, g, b)
+	local delta = maximum - minimum
+
+	local h = 0
+	if delta > 1e-7 then
+		if maximum == r then
+			h = ((g - b) / delta) % 6
+		elseif maximum == g then
+			h = (b - r) / delta + 2
+		else
+			h = (r - g) / delta + 4
+		end
+		h /= 6
+	end
+
+	local s = if maximum <= 1e-7 then 0 else delta / maximum
+	return h, s, maximum
+end
+
+function Shared.hsvToColor3(h, s, v)
+	h = (h or 0) % 1
+	s = math.clamp(s or 0, 0, 1)
+	v = math.clamp(v or 0, 0, 1)
+
+	local c = v * s
+	local hp = h * 6
+	local x = c * (1 - math.abs(hp % 2 - 1))
+
+	local r, g, b = 0, 0, 0
+	if hp < 1 then
+		r, g, b = c, x, 0
+	elseif hp < 2 then
+		r, g, b = x, c, 0
+	elseif hp < 3 then
+		r, g, b = 0, c, x
+	elseif hp < 4 then
+		r, g, b = 0, x, c
+	elseif hp < 5 then
+		r, g, b = x, 0, c
+	else
+		r, g, b = c, 0, x
+	end
+
+	local m = v - c
+	return Color3.new(r + m, g + m, b + m)
+end
+
+local function linearizeChannel(channel)
+	if channel <= 0.03928 then
+		return channel / 12.92
+	end
+	return ((channel + 0.055) / 1.055) ^ 2.4
+end
+
+function Shared.relativeLuminance(color)
+	return 0.2126 * linearizeChannel(color.R)
+		+ 0.7152 * linearizeChannel(color.G)
+		+ 0.0722 * linearizeChannel(color.B)
+end
+
+-- Цвет текста/иконок поверх заливки акцентным цветом.
+function Shared.getContrastTextColor(color)
+	if Shared.relativeLuminance(color) > 0.19 then
+		return DARK_TEXT
+	end
+	return WHITE
+end
+
+-- Достаточно светлый вариант акцента для текста/иконок на тёмном фоне.
+function Shared.getAccentTextColor(color)
+	local luminance = Shared.relativeLuminance(color)
+	local mix = 0.28 + (1 - math.clamp(luminance / 0.45, 0, 1)) * 0.52
+	return color:Lerp(WHITE, mix)
+end
+
+return Shared
+end)()
+
+-- ============================================================
+-- 1. Локальное сохранение настроек (файл исполнителя, если доступен)
+-- ============================================================
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
--- Телефон/планшет: есть сенсорный ввод.
-local isMobile = UserInputService.TouchEnabled
-
-local THEME = {
-	background = Color3.fromRGB(22, 23, 28),
-	surface = Color3.fromRGB(32, 34, 42),
-	surfaceSoft = Color3.fromRGB(44, 47, 57),
-	stroke = Color3.fromRGB(58, 62, 74),
-	text = Color3.fromRGB(238, 240, 245),
-	muted = Color3.fromRGB(138, 144, 160),
-	accent = Color3.fromRGB(112, 96, 255),
-}
-
-local accentListeners = {}
--- Элементы, которым запрещено менять цвет при смене темы (образцы акцента).
-local themeLocked = {}
--- Функция подсветки активного образца в строке "Цвет акцента" (появляется позже).
-local accentSwatchSelect
-local menuWidth, menuHeight = 520, 340
-
-local tweenFast = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local tweenMed = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
-local old = playerGui:FindFirstChild("ModernMenu")
-if old then
-	old:Destroy()
+local camera = workspace.CurrentCamera
+while not camera do
+	task.wait()
+	camera = workspace.CurrentCamera
 end
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "ModernMenu"
-gui.IgnoreGuiInset = true
-gui.ResetOnSpawn = false
-gui.DisplayOrder = 999
-gui.Parent = playerGui
+local SETTINGS_FILE = "MiniMenu_settings.json"
+local hasFileApi = type(isfile) == "function" and type(readfile) == "function" and type(writefile) == "function"
 
-local shadow = Instance.new("Frame")
-shadow.AnchorPoint = Vector2.new(0.5, 0.5)
-shadow.Position = UDim2.fromScale(0.5, 0.5)
-shadow.Size = UDim2.fromOffset(menuWidth + 20, menuHeight + 22)
-shadow.BackgroundColor3 = Color3.new(0, 0, 0)
-shadow.BackgroundTransparency = 0.65
-shadow.BorderSizePixel = 0
-shadow.ZIndex = 0
-shadow.Parent = gui
-Instance.new("UICorner", shadow).CornerRadius = UDim.new(0, 18)
+local saveRemote = nil
+local settings = table.clone(Shared.DEFAULT_SETTINGS)
+local fetchOk = false
+local storageAvailable = false
 
-local root = Instance.new("Frame")
-root.AnchorPoint = Vector2.new(0.5, 0.5)
-root.Position = UDim2.fromScale(0.5, 0.5)
-root.Size = UDim2.fromOffset(menuWidth, menuHeight)
-root.BackgroundColor3 = THEME.background
-root.BorderSizePixel = 0
-root.ClipsDescendants = true
-root.Parent = gui
-Instance.new("UICorner", root).CornerRadius = UDim.new(0, 14)
-
-local rootStroke = Instance.new("UIStroke")
-rootStroke.Color = THEME.stroke
-rootStroke.Thickness = 1
-rootStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-rootStroke.Parent = root
-
--- На телефоне меню не влезает в экран целиком — уменьшаем его.
-if isMobile then
-	local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize
-		or Vector2.new(800, 600)
-	local fit = math.min(1, (viewport.X - 24) / menuWidth, (viewport.Y - 24) / menuHeight)
-	local rootScale = Instance.new("UIScale")
-	rootScale.Scale = fit
-	rootScale.Parent = root
-	local shadowScale = Instance.new("UIScale")
-	shadowScale.Scale = fit
-	shadowScale.Parent = shadow
-end
-
-local header = Instance.new("Frame")
-header.Size = UDim2.new(1, 0, 0, 44)
-header.BackgroundTransparency = 1
-header.Parent = root
-
-local title = Instance.new("TextLabel")
-title.Position = UDim2.fromOffset(16, 0)
-title.Size = UDim2.new(1, -60, 1, 0)
-title.BackgroundTransparency = 1
-title.Font = Enum.Font.GothamBold
-title.TextSize = 15
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.TextColor3 = THEME.text
-title.Text = "Coca Cola Script"
-title.Parent = header
-
-local closeButton = Instance.new("TextButton")
-closeButton.AnchorPoint = Vector2.new(1, 0.5)
-closeButton.Position = UDim2.new(1, -10, 0.5, 0)
-closeButton.Size = UDim2.fromOffset(26, 26)
-closeButton.BackgroundColor3 = THEME.surface
-closeButton.AutoButtonColor = false
-closeButton.Font = Enum.Font.GothamBold
-closeButton.Text = "×"
-closeButton.TextSize = 18
-closeButton.TextColor3 = THEME.muted
-closeButton.Parent = header
-Instance.new("UICorner", closeButton).CornerRadius = UDim.new(0, 8)
-
-local separator = Instance.new("Frame")
-separator.Position = UDim2.fromOffset(0, 44)
-separator.Size = UDim2.new(1, 0, 0, 1)
-separator.BackgroundColor3 = THEME.stroke
-separator.BackgroundTransparency = 0.4
-separator.BorderSizePixel = 0
-separator.Parent = root
-
-local sidebar = Instance.new("Frame")
-sidebar.Position = UDim2.fromOffset(12, 56)
-sidebar.Size = UDim2.new(0, 140, 1, -96)
-sidebar.BackgroundTransparency = 1
-sidebar.Parent = root
-
-local sidebarLayout = Instance.new("UIListLayout")
-sidebarLayout.Padding = UDim.new(0, 6)
-sidebarLayout.SortOrder = Enum.SortOrder.LayoutOrder
-sidebarLayout.Parent = sidebar
-
-local content = Instance.new("Frame")
-content.Position = UDim2.fromOffset(164, 56)
-content.Size = UDim2.new(1, -176, 1, -96)
-content.BackgroundTransparency = 1
-content.Parent = root
-
-local hint = Instance.new("TextLabel")
-hint.AnchorPoint = Vector2.new(0, 1)
-hint.Position = UDim2.new(0, 14, 1, -10)
-hint.Size = UDim2.new(1, -28, 0, 16)
-hint.BackgroundTransparency = 1
-hint.Font = Enum.Font.Gotham
-hint.TextSize = 11
-hint.TextXAlignment = Enum.TextXAlignment.Left
-hint.TextColor3 = THEME.muted
-hint.Text = isMobile and "Кнопка «МЕНЮ» — открыть / закрыть"
-	or "Left Ctrl — открыть / закрыть"
-hint.Parent = root
-
-local tabs = {}
-local pages = {}
-local activeTab
-
-local function selectTab(name)
-	if activeTab == name then
-		return
-	end
-	activeTab = name
-	for tabName, button in pairs(tabs) do
-		local selected = tabName == name
-		TweenService:Create(button, tweenFast, {
-			BackgroundColor3 = selected and THEME.accent or THEME.surface,
-			TextColor3 = selected and Color3.fromRGB(255, 255, 255) or THEME.muted,
-		}):Play()
-	end
-	for pageName, page in pairs(pages) do
-		page.Visible = pageName == name
-	end
-end
-
-local function refreshTabs()
-	for tabName, button in pairs(tabs) do
-		local selected = tabName == activeTab
-		button.BackgroundColor3 = selected and THEME.accent or THEME.surface
-		button.TextColor3 = selected and Color3.fromRGB(255, 255, 255) or THEME.muted
-	end
-end
-
-local function setAccent(color)
-	THEME.accent = color
-	for _, listener in ipairs(accentListeners) do
-		listener()
-	end
-	refreshTabs()
-end
-
-local function createTab(name)
-	local button = Instance.new("TextButton")
-	button.Size = UDim2.new(1, 0, 0, 36)
-	button.BackgroundColor3 = THEME.surface
-	button.AutoButtonColor = false
-	button.Font = Enum.Font.GothamMedium
-	button.TextSize = 14
-	button.TextXAlignment = Enum.TextXAlignment.Left
-	button.TextColor3 = THEME.muted
-	button.Text = name
-	button.Parent = sidebar
-	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
-	local padding = Instance.new("UIPadding")
-	padding.PaddingLeft = UDim.new(0, 14)
-	padding.Parent = button
-
-	local page = Instance.new("ScrollingFrame")
-	page.Name = name
-	page.Size = UDim2.fromScale(1, 1)
-	page.BackgroundTransparency = 1
-	page.BorderSizePixel = 0
-	page.ScrollBarThickness = 4
-	page.ScrollBarImageColor3 = THEME.stroke
-	page.ScrollBarImageTransparency = 0.3
-	page.ScrollingDirection = Enum.ScrollingDirection.Y
-	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	page.CanvasSize = UDim2.new(0, 0, 0, 0)
-	page.Visible = false
-	page.Parent = content
-
-	local pagePadding = Instance.new("UIPadding")
-	pagePadding.PaddingRight = UDim.new(0, 8)
-	pagePadding.Parent = page
-
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 8)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = page
-
-	button.Activated:Connect(function()
-		selectTab(name)
+if hasFileApi then
+	local readOk, content = pcall(function()
+		if isfile(SETTINGS_FILE) then
+			return readfile(SETTINGS_FILE)
+		end
+		return nil
 	end)
 
-	tabs[name] = button
-	pages[name] = page
-	return page
+	if readOk and type(content) == "string" and #content > 0 then
+		local decodeOk, decoded = pcall(function()
+			return HttpService:JSONDecode(content)
+		end)
+		if decodeOk and type(decoded) == "table" then
+			settings = Shared.sanitizeSettings(decoded, Shared.DEFAULT_SETTINGS)
+		end
+	end
+
+	saveRemote = {
+		InvokeServer = function(_, payload)
+			local writeOk, err = pcall(function()
+				writefile(SETTINGS_FILE, HttpService:JSONEncode(payload))
+			end)
+			if writeOk then
+				return { ok = true }
+			end
+			return { ok = false, reason = tostring(err) }
+		end,
+	}
+
+	fetchOk = true
+	storageAvailable = true
 end
+
+-- Снимаем старые привязки клавиш, если скрипт запущен повторно.
+pcall(function()
+	ContextActionService:UnbindAction("MiniMenuToggle")
+	ContextActionService:UnbindAction("MiniMenuClose")
+end)
+
+-- ============================================================
+-- 2. Константы оформления
+-- ============================================================
+
+local PANEL_W = 560
+local PANEL_H = 484
+local PANEL_PADDING = 24
+local CONTENT_TOP = 138
+local CONTENT_W = PANEL_W - PANEL_PADDING * 2 -- 512
+local CONTENT_H = PANEL_H - CONTENT_TOP - 20 -- 326
+
+-- Пользовательский масштаб панели: при первом открытии панель сразу уменьшена до 80% базового размера.
+local DEFAULT_USER_SCALE = 0.8
+local MIN_USER_SCALE = 0.5
+local MAX_USER_SCALE = 1.5
+
+local TAB_TOP = 74
+local TAB_H = 48
+local TAB_W = CONTENT_W
+local TAB_PAD = 4
+local TAB_SLOT_W = (TAB_W - TAB_PAD * 2) / 6 -- 84 (6 вкладок)
+
+local TRACK_X = 102
+local TRACK_W = 350
+local SLIDER_PAD = 9
+
+local LANG_PAD = 4
+local LANG_SLOT_W = (CONTENT_W - LANG_PAD * 2) / 3 -- 168
+
+local COLORS = {
+	white = Color3.fromRGB(255, 255, 255),
+	text = Color3.fromRGB(244, 246, 255),
+	textSoft = Color3.fromRGB(184, 193, 219),
+	textMuted = Color3.fromRGB(141, 151, 181),
+	textFaint = Color3.fromRGB(124, 135, 168),
+	tabIdle = Color3.fromRGB(169, 178, 204),
+	tabHover = Color3.fromRGB(224, 231, 250),
+	icon = Color3.fromRGB(210, 218, 238),
+	keyText = Color3.fromRGB(199, 208, 232),
+	backdrop = Color3.fromRGB(3, 5, 12),
+}
+
+local STATUS_COLORS = {
+	saved = Color3.fromRGB(134, 239, 172),
+	saving = Color3.fromRGB(252, 211, 77),
+	error = Color3.fromRGB(252, 165, 165),
+	sessionOnly = Color3.fromRGB(148, 163, 184),
+}
+
+local SLIDER_LABEL_KEYS = {
+	h = "slider.hue",
+	s = "slider.saturation",
+	v = "slider.brightness",
+}
+
+local TAB_ORDER = { "home", "pulse", "legit", "other", "settings", "social" }
+local TAB_INDEX = { home = 1, pulse = 2, legit = 3, other = 4, settings = 5, social = 6 }
+
+local HUE_SEQUENCE = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
+	ColorSequenceKeypoint.new(1 / 6, Color3.fromRGB(255, 255, 0)),
+	ColorSequenceKeypoint.new(2 / 6, Color3.fromRGB(0, 255, 0)),
+	ColorSequenceKeypoint.new(3 / 6, Color3.fromRGB(0, 255, 255)),
+	ColorSequenceKeypoint.new(4 / 6, Color3.fromRGB(0, 0, 255)),
+	ColorSequenceKeypoint.new(5 / 6, Color3.fromRGB(255, 0, 255)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 0, 0)),
+})
+
+local currentAccent = Shared.hexToColor3(settings.accent)
+local currentContrast = Shared.getContrastTextColor(currentAccent)
+local currentAccentText = Shared.getAccentTextColor(currentAccent)
+
+local hsvH, hsvS, hsvV = Shared.rgbToHsv(currentAccent.R, currentAccent.G, currentAccent.B)
+local hsv = { h = hsvH, s = hsvS, v = hsvV }
+
+local activeTab = "home"
+local saveStatus = "saved"
+
+-- ============================================================
+-- 3. Вспомогательные функции: создание объектов и твины
+-- ============================================================
+
+local function corner(parent, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = if typeof(radius) == "number" then UDim.new(0, radius) else radius
+	c.Parent = parent
+	return c
+end
+
+local function stroke(parent, color, transparency, thickness)
+	local s = Instance.new("UIStroke")
+	s.Color = color or COLORS.white
+	s.Transparency = transparency or 0.88
+	s.Thickness = thickness or 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+local function colorSequence(points)
+	local keypoints = {}
+	for _, point in ipairs(points) do
+		table.insert(keypoints, ColorSequenceKeypoint.new(point[1], point[2]))
+	end
+	return ColorSequence.new(keypoints)
+end
+
+local function transparencySequence(points)
+	local keypoints = {}
+	for _, point in ipairs(points) do
+		table.insert(keypoints, NumberSequenceKeypoint.new(point[1], point[2]))
+	end
+	return NumberSequence.new(keypoints)
+end
+
+local function addGradient(parent, colors, transparencyPoints, rotation)
+	local g = Instance.new("UIGradient")
+	g.Color = colors or ColorSequence.new(COLORS.white)
+	g.Transparency = if transparencyPoints then transparencySequence(transparencyPoints) else NumberSequence.new(0)
+	g.Rotation = rotation or 90
+	g.Parent = parent
+	return g
+end
+
+local function newFrame(props)
+	local f = Instance.new("Frame")
+	f.BackgroundTransparency = 1
+	f.BorderSizePixel = 0
+	for key, value in pairs(props) do
+		if key ~= "Parent" then
+			f[key] = value
+		end
+	end
+	f.Parent = props.Parent -- Parent ставим последним: меньше пересчётов при создании
+	return f
+end
+
+local function newLabel(props)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.BorderSizePixel = 0
+	l.Font = Enum.Font.Gotham
+	l.TextColor3 = COLORS.text
+	l.TextSize = 14
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.TextYAlignment = Enum.TextYAlignment.Center
+	for key, value in pairs(props) do
+		if key ~= "Parent" then
+			l[key] = value
+		end
+	end
+	l.Parent = props.Parent
+	return l
+end
+
+local function newButton(props)
+	local b = Instance.new("TextButton")
+	b.AutoButtonColor = false
+	b.BackgroundTransparency = 1
+	b.BorderSizePixel = 0
+	b.Text = ""
+	b.Font = Enum.Font.GothamMedium
+	b.TextColor3 = COLORS.text
+	b.TextXAlignment = Enum.TextXAlignment.Center
+	b.TextYAlignment = Enum.TextYAlignment.Center
+	b.TextSize = 14
+	for key, value in pairs(props) do
+		if key ~= "Parent" then
+			b[key] = value
+		end
+	end
+	b.Parent = props.Parent
+	return b
+end
+
+-- Твины переиспользуются: одинаковые анимации не создают новые Tween и TweenInfo.
+local activeTweens = setmetatable({}, { __mode = "k" })
+local tweenCache = setmetatable({}, { __mode = "k" })
+local tweenInfos = {}
+local MAX_CACHED_TWEENS = 24
+
+local function getTweenInfo(duration, style, direction)
+	local key = duration .. "|" .. style.Name .. "|" .. direction.Name
+	local info = tweenInfos[key]
+	if not info then
+		info = TweenInfo.new(duration, style, direction)
+		tweenInfos[key] = info
+	end
+	return info
+end
+
+local function cancelTween(obj, prop)
+	local perObject = activeTweens[obj]
+	if not perObject then
+		return
+	end
+	local entry = perObject[prop]
+	if entry then
+		perObject[prop] = nil
+		if entry.tween.PlaybackState == Enum.PlaybackState.Playing then
+			entry.tween:Cancel()
+		end
+	end
+end
+
+local function isTweenActive(obj, prop)
+	local perObject = activeTweens[obj]
+	return perObject ~= nil and perObject[prop] ~= nil
+end
+
+local function setProp(obj, prop, value)
+	cancelTween(obj, prop)
+	if obj[prop] ~= value then
+		obj[prop] = value
+	end
+end
+
+local function tweenProp(obj, prop, value, duration, style, direction)
+	duration = duration or 0.25
+	style = style or Enum.EasingStyle.Quad
+	direction = direction or Enum.EasingDirection.Out
+
+	local perObject = activeTweens[obj]
+	if not perObject then
+		perObject = {}
+		activeTweens[obj] = perObject
+	end
+
+	local old = perObject[prop]
+	if old then
+		perObject[prop] = nil
+		if old.tween.PlaybackState == Enum.PlaybackState.Playing then
+			old.tween:Cancel()
+		end
+	end
+
+	local cache = tweenCache[obj]
+	if not cache then
+		cache = { count = 0 }
+		tweenCache[obj] = cache
+	end
+
+	local cacheKey = prop .. "|" .. duration .. "|" .. style.Name .. "|" .. direction.Name .. "|" .. tostring(value)
+	local entry = cache[cacheKey]
+	if not entry then
+		local tween = TweenService:Create(obj, getTweenInfo(duration, style, direction), { [prop] = value })
+		entry = { tween = tween }
+		tween.Completed:Connect(function(state)
+			if state ~= Enum.PlaybackState.Completed then
+				return
+			end
+			-- Если этот же твин уже перезапущен, старое событие не должно сбрасывать активность.
+			if tween.PlaybackState == Enum.PlaybackState.Playing then
+				return
+			end
+			if perObject[prop] == entry then
+				perObject[prop] = nil
+			end
+		end)
+		if cache.count < MAX_CACHED_TWEENS then
+			cache[cacheKey] = entry
+			cache.count += 1
+		end
+	end
+
+	perObject[prop] = entry
+	entry.tween:Play()
+	return entry.tween
+end
+
+local function tr(key)
+	return Shared.translate(settings.language, key)
+end
+
+-- ============================================================
+-- 3.2. Мост для перенесённых вкладок и автофармов
+-- ============================================================
+
+-- Одна таблица-мост, чтобы не тратить локальные регистры основного чанка
+-- (их и так почти 200). Перенесённые вкладки забирают её поля как локальные
+-- переменные, а акцент theme синхронизируется в applyTheme.
+Shared.MigratedBridge = {
+	theme = {
+		background = Color3.fromRGB(14, 19, 38),
+		surface = Color3.fromRGB(24, 32, 58),
+		surfaceSoft = Color3.fromRGB(36, 46, 78),
+		stroke = Color3.fromRGB(58, 70, 108),
+		text = COLORS.text,
+		muted = COLORS.textMuted,
+		accent = currentAccent,
+	},
+	listeners = {},
+	tweenFast = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	tweenMed = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	players = Players,
+	runService = RunService,
+	tweenService = TweenService,
+	userInputService = UserInputService,
+	player = player,
+	playerGui = playerGui,
+	virtualUser = game:GetService("VirtualUser"),
+}
+
+-- ============================================================
+-- 3.1. Определение устройства и разрешения экрана
+-- ============================================================
+
+local PHONE_MAX_SHORT_SIDE = 600 -- меньшая сторона экрана (px): меньше — телефон, больше — планшет
+
+local function getViewportSize()
+	local viewport = camera.ViewportSize
+	return Vector2.new(math.max(viewport.X, 1), math.max(viewport.Y, 1))
+end
+
+-- Возвращает "computer", "phone" или "tablet".
+local function detectDeviceType()
+	local touch = UserInputService.TouchEnabled == true
+	local keyboard = UserInputService.KeyboardEnabled == true
+	local mouse = UserInputService.MouseEnabled == true
+
+	local preferred = nil
+	pcall(function()
+		preferred = UserInputService.PreferredInput
+	end)
+
+	local prefersTouch = preferred == Enum.PreferredInput.Touch
+	local touchOnly = touch and not keyboard and not mouse
+	-- Компьютер с тачскрином тоже имеет клавиатуру и мышь — считаем его компьютером.
+	local hasDesktopInput = keyboard and mouse
+
+	if hasDesktopInput or (not prefersTouch and not touchOnly) then
+		return "computer"
+	end
+
+	local viewport = getViewportSize()
+	if math.min(viewport.X, viewport.Y) < PHONE_MAX_SHORT_SIDE then
+		return "phone"
+	end
+	return "tablet"
+end
+
+local deviceType = detectDeviceType()
+local screenResolution = getViewportSize()
+local viewportW = screenResolution.X
+local viewportH = screenResolution.Y
+
+-- ============================================================
+-- 4. Построение интерфейса
+-- ============================================================
+
+local oldGui = playerGui:FindFirstChild("MiniMenu")
+if oldGui then
+	oldGui:Destroy()
+end
+
+-- Убираем блюр, оставшийся от старых версий скрипта.
+local oldBlur = Lighting:FindFirstChild("MiniMenuBlur")
+if oldBlur then
+	oldBlur:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "MiniMenu"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 100
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Enabled = true
+
+screenGui:SetAttribute("DeviceType", deviceType)
+screenGui:SetAttribute("ScreenWidth", math.floor(screenResolution.X))
+screenGui:SetAttribute("ScreenHeight", math.floor(screenResolution.Y))
+print(string.format(
+	"[MiniMenu] Устройство: %s, разрешение экрана: %dx%d",
+	deviceType,
+	math.floor(screenResolution.X),
+	math.floor(screenResolution.Y)
+))
+
+-- Прозрачный фон (закрывает меню только чистый клик/тап по нему).
+-- Frame, а не TextButton: кнопка перехватывает нажатия мыши даже при Active = false,
+-- а неактивный Frame не мешает вращать камеру при открытом меню.
+local backdrop = Instance.new("Frame")
+backdrop.Name = "Backdrop"
+backdrop.Size = UDim2.fromScale(1, 1)
+backdrop.Position = UDim2.fromScale(0, 0)
+backdrop.BackgroundColor3 = COLORS.backdrop
+backdrop.BackgroundTransparency = 1
+backdrop.BorderSizePixel = 0
+backdrop.Active = false -- не перекрываем камеру: клики вне панели проходят в игру
+backdrop.Visible = false
+backdrop.ZIndex = 10
+backdrop.Parent = screenGui
+
+-- Корень панели: двигается и масштабируется целиком
+local panelRoot = newFrame({
+	Name = "PanelRoot",
+	Size = UDim2.fromOffset(PANEL_W, PANEL_H),
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 24),
+	Visible = false,
+	ZIndex = 11,
+	Parent = screenGui,
+})
+
+local panelScale = Instance.new("UIScale")
+panelScale.Scale = 0.92
+panelScale.Parent = panelRoot
+
+local function makeGlow(name, extraX, extraY, radius, transparency, zIndex)
+	local glow = newFrame({
+		Name = name,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.new(1, extraX, 1, extraY),
+		BackgroundColor3 = currentAccent,
+		BackgroundTransparency = transparency,
+		ZIndex = zIndex,
+		Parent = panelRoot,
+	})
+	corner(glow, radius)
+	return glow
+end
+
+local shadow = newFrame({
+	Name = "Shadow",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 14),
+	Size = UDim2.new(1, 4, 1, 6),
+	BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+	BackgroundTransparency = 0.42,
+	ZIndex = 0,
+	Parent = panelRoot,
+})
+corner(shadow, 26)
+
+local glowFar = makeGlow("GlowFar", 64, 64, 40, 0.965, 1)
+local glowMid = makeGlow("GlowMid", 32, 38, 32, 0.94, 2)
+local glowNear = makeGlow("GlowNear", 12, 14, 27, 0.90, 3)
+
+-- Стеклянная поверхность панели
+local surface = newFrame({
+	Name = "Surface",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = COLORS.white,
+	BackgroundTransparency = 0,
+	Active = false, -- не перехватывает ввод: камера вращается и над панелью
+	ZIndex = 4,
+	Parent = panelRoot,
+})
+corner(surface, 24)
+addGradient(
+	surface,
+	colorSequence({
+		{ 0, Color3.fromRGB(27, 36, 64) },
+		{ 0.55, Color3.fromRGB(14, 19, 38) },
+		{ 1, Color3.fromRGB(9, 12, 23) },
+	}),
+	{ { 0, 0.03 }, { 0.55, 0.07 }, { 1, 0.13 } },
+	115
+)
+stroke(surface, COLORS.white, 0.88, 1)
+
+-- Заголовок: логотип
+local brandMark = newFrame({
+	Name = "BrandMark",
+	Position = UDim2.fromOffset(24, 21),
+	Size = UDim2.fromOffset(36, 36),
+	BackgroundColor3 = currentAccent,
+	ClipsDescendants = true,
+	ZIndex = 2,
+	Parent = surface,
+})
+corner(brandMark, 11)
+stroke(brandMark, COLORS.white, 0.85, 1)
+
+local brandSheen = newFrame({
+	Name = "Sheen",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = COLORS.white,
+	ZIndex = 4,
+	Parent = brandMark,
+})
+corner(brandSheen, 11)
+addGradient(brandSheen, ColorSequence.new(COLORS.white), { { 0, 0.72 }, { 0.55, 0.97 }, { 1, 1 } }, 90)
+
+local brandDots = {}
+for i = 0, 3 do
+	local col = i % 2
+	local row = math.floor(i / 2)
+	local dot = newFrame({
+		Name = "Dot" .. i,
+		Position = UDim2.fromOffset(10 + col * 10, 10 + row * 10),
+		Size = UDim2.fromOffset(6, 6),
+		BackgroundColor3 = currentContrast,
+		ZIndex = 3,
+		Parent = brandMark,
+	})
+	corner(dot, 2)
+	table.insert(brandDots, dot)
+end
+
+-- Логотип в шапке: берём картинку с диска. getcustomasset у исполнителей
+-- обычно видит только свою рабочую папку, поэтому файл сначала копируем
+-- туда через readfile/writefile, а если API нет — остаются старые точки.
+do
+	local logoSource = "C:\\Users\\alexg\\Desktop\\Мои аватарки\\1666802304_1-zefirka-club-p-fioletovie-avatarki-dlya-stima-3.png"
+	local logoFile = "LonelinessLogo.png"
+
+	local function resolveBrandLogo()
+		local getAsset
+		if type(getcustomasset) == "function" then
+			getAsset = getcustomasset
+		elseif type(getgenv) == "function" then
+			local ok, env = pcall(getgenv)
+			if ok and type(env) == "table" and type(env.getcustomasset) == "function" then
+				getAsset = env.getcustomasset
+			end
+		end
+		if type(getAsset) ~= "function" then
+			return nil
+		end
+
+		local ok, asset = pcall(getAsset, logoSource)
+		if ok and type(asset) == "string" and #asset > 0 then
+			return asset
+		end
+
+		if type(isfile) == "function"
+			and type(readfile) == "function"
+			and type(writefile) == "function" then
+			local okRead, bytes = pcall(readfile, logoSource)
+			if okRead and type(bytes) == "string" and #bytes > 0 then
+				pcall(writefile, logoFile, bytes)
+				ok, asset = pcall(getAsset, logoFile)
+				if ok and type(asset) == "string" and #asset > 0 then
+					return asset
+				end
+			end
+		end
+
+		return nil
+	end
+
+	local brandImage = Instance.new("ImageLabel")
+	brandImage.Name = "Logo"
+	brandImage.Position = UDim2.fromOffset(0, 0)
+	brandImage.Size = UDim2.fromScale(1, 1)
+	brandImage.BackgroundTransparency = 1
+	brandImage.BorderSizePixel = 0
+	brandImage.ScaleType = Enum.ScaleType.Crop
+	brandImage.ZIndex = 2
+	brandImage.Image = ""
+	brandImage.Visible = false
+	brandImage.Parent = brandMark
+	corner(brandImage, 11)
+
+	local brandLogoAsset = resolveBrandLogo()
+	if brandLogoAsset then
+		brandImage.Image = brandLogoAsset
+		brandImage.Visible = true
+		for _, dot in ipairs(brandDots) do
+			dot.Visible = false
+		end
+	end
+end
+
+local titleLabel = newLabel({
+	Name = "Title",
+	Position = UDim2.fromOffset(72, 19),
+	Size = UDim2.fromOffset(300, 24),
+	Text = "",
+	Font = Enum.Font.GothamBold,
+	TextSize = 20,
+	TextColor3 = COLORS.text,
+	Parent = surface,
+})
+
+local subtitleLabel = newLabel({
+	Name = "Subtitle",
+	Position = UDim2.fromOffset(73, 43),
+	Size = UDim2.fromOffset(220, 14),
+	Text = "Updated 29.12.26",
+	Font = Enum.Font.GothamMedium,
+	TextSize = 10,
+	TextColor3 = COLORS.textFaint,
+	Parent = surface,
+})
+
+local statusLabel = newLabel({
+	Name = "Status",
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -72, 0, 29),
+	Size = UDim2.fromOffset(270, 18),
+	Text = "",
+	Font = Enum.Font.GothamMedium,
+	TextSize = 12,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = STATUS_COLORS.sessionOnly,
+	Parent = surface,
+	ZIndex = 2,
+})
+
+-- Кнопка закрытия
+local closeButton = newButton({
+	Name = "CloseButton",
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -24, 0, 22),
+	Size = UDim2.fromOffset(34, 34),
+	BackgroundColor3 = COLORS.white,
+	BackgroundTransparency = 0.94,
+	Parent = surface,
+	ZIndex = 3,
+})
+corner(closeButton, 10)
+stroke(closeButton, COLORS.white, 0.92, 1)
+
+local closeIcon = newFrame({
+	Name = "Icon",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(14, 14),
+	Parent = closeButton,
+})
+for _, angle in ipairs({ 45, -45 }) do
+	local bar = newFrame({
+		Name = "Bar",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(14, 2),
+		BackgroundColor3 = COLORS.icon,
+		Rotation = angle,
+		Parent = closeIcon,
+	})
+	corner(bar, 1)
+end
+
+-- Зона перетаскивания панели: вся поверхность панели ниже интерактивных элементов по ZIndex,
+-- поэтому панель можно тащить за заголовок и любые свободные места, а кнопки/вкладки/ползунки остаются кликабельными.
+local dragArea = newFrame({
+	Name = "DragArea",
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromScale(1, 1),
+	Active = false, -- InputBegan работает и без Active, а ПКМ-камера не блокируется
+	ZIndex = 1,
+	Parent = surface,
+})
+
+-- Панель вкладок
+local tabBar = newFrame({
+	Name = "TabBar",
+	Position = UDim2.fromOffset(PANEL_PADDING, TAB_TOP),
+	Size = UDim2.fromOffset(TAB_W, TAB_H),
+	BackgroundColor3 = COLORS.white,
+	BackgroundTransparency = 0.945,
+	ZIndex = 2,
+	Parent = surface,
+})
+corner(tabBar, 14)
+stroke(tabBar, COLORS.white, 0.93, 1)
+
+local tabPill = newFrame({
+	Name = "Pill",
+	Position = UDim2.fromOffset(TAB_PAD, TAB_PAD),
+	Size = UDim2.new(0, TAB_SLOT_W, 0, TAB_H - TAB_PAD * 2),
+	BackgroundColor3 = currentAccent,
+	ClipsDescendants = true,
+	ZIndex = 1,
+	Parent = tabBar,
+})
+corner(tabPill, 11)
+stroke(tabPill, COLORS.white, 0.86, 1)
+
+local tabPillSheen = newFrame({
+	Name = "Sheen",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = COLORS.white,
+	ZIndex = 1,
+	Parent = tabPill,
+})
+corner(tabPillSheen, 11)
+addGradient(tabPillSheen, ColorSequence.new(COLORS.white), { { 0, 0.80 }, { 0.55, 0.96 }, { 1, 1 } }, 90)
+
+local tabs = {}
+for index, tabName in ipairs(TAB_ORDER) do
+	local tabButton = newButton({
+		Name = tabName .. "Tab",
+		Position = UDim2.fromOffset(TAB_PAD + (index - 1) * TAB_SLOT_W, TAB_PAD),
+		Size = UDim2.new(0, TAB_SLOT_W, 0, TAB_H - TAB_PAD * 2),
+		Text = "",
+		Font = Enum.Font.GothamBold,
+		TextScaled = true, -- автоподгонка под узкий слот (84 px)
+		TextSize = 13,
+		TextColor3 = if index == 1 then currentContrast else COLORS.tabIdle,
+		Parent = tabBar,
+		ZIndex = 2,
+	})
+	local textSizeConstraint = Instance.new("UITextSizeConstraint")
+	textSizeConstraint.MaxTextSize = 13
+	textSizeConstraint.MinTextSize = 6
+	textSizeConstraint.Parent = tabButton
+	tabs[tabName] = tabButton
+end
+
+-- Контентная область и страницы вкладок
+local contentArea = newFrame({
+	Name = "Content",
+	Position = UDim2.fromOffset(PANEL_PADDING, CONTENT_TOP),
+	Size = UDim2.fromOffset(CONTENT_W, CONTENT_H),
+	ZIndex = 2,
+	Parent = surface,
+})
+
+local pages = {}
+for index, tabName in ipairs(TAB_ORDER) do
+	local page = Instance.new("CanvasGroup")
+	page.Name = tabName .. "Page"
+	page.Size = UDim2.fromScale(1, 1)
+	page.Position = UDim2.fromScale(0, 0)
+	page.BackgroundTransparency = 1
+	page.BorderSizePixel = 0
+	page.GroupTransparency = if index == 1 then 0 else 1
+	page.Visible = index == 1
+	page.ZIndex = index
+	page.Parent = contentArea
+	pages[tabName] = page
+end
+
+-- Содержимое «Главной» и остальных перенесённых вкладок создаётся в разделе 10.
+
+local settingsPage = pages.settings
+
+-- --- Секция «Цвет меню» ---
+local colorTitle = newLabel({
+	Name = "ColorTitle",
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.fromOffset(280, 20),
+	Text = "",
+	Font = Enum.Font.GothamBold,
+	TextSize = 16,
+	TextColor3 = COLORS.text,
+	Parent = settingsPage,
+})
+
+local colorHint = newLabel({
+	Name = "ColorHint",
+	Position = UDim2.fromOffset(0, 22),
+	Size = UDim2.fromOffset(480, 15),
+	Text = "",
+	Font = Enum.Font.Gotham,
+	TextSize = 12,
+	TextColor3 = COLORS.textMuted,
+	Parent = settingsPage,
+})
+
+local swatches = {}
+for i, hex in ipairs(Shared.PRESETS) do
+	local normalized = Shared.normalizeHex(hex)
+	local swatchColor = Shared.hexToColor3(normalized)
+	local swatchContrast = Shared.getContrastTextColor(swatchColor)
+
+	local swatchButton = newButton({
+		Name = "Preset" .. i,
+		Position = UDim2.fromOffset((i - 1) * 42, 45),
+		Size = UDim2.fromOffset(32, 32),
+		BackgroundColor3 = COLORS.white,
+		BackgroundTransparency = 1,
+		Parent = settingsPage,
+	})
+	corner(swatchButton, 11)
+	local swatchRing = stroke(swatchButton, COLORS.white, 1, 2)
+
+	local swatchFill = newFrame({
+		Name = "Fill",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(24, 24),
+		BackgroundColor3 = swatchColor,
+		BackgroundTransparency = 0,
+		Parent = swatchButton,
+	})
+	corner(swatchFill, 8)
+	stroke(swatchFill, COLORS.white, 0.82, 1)
+
+	-- Галочка нарисована двумя полосками, чтобы не зависеть от шрифтовых символов.
+	local check = newFrame({
+		Name = "Check",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(14, 14),
+		Visible = false,
+		Parent = swatchFill,
+	})
+	local checkShort = newFrame({
+		Name = "Short",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(5, 9),
+		Size = UDim2.fromOffset(6, 2),
+		BackgroundColor3 = swatchContrast,
+		Rotation = 45,
+		Parent = check,
+	})
+	corner(checkShort, 1)
+	local checkLong = newFrame({
+		Name = "Long",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromOffset(9.5, 7.5),
+		Size = UDim2.fromOffset(9, 2),
+		BackgroundColor3 = swatchContrast,
+		Rotation = -45,
+		Parent = check,
+	})
+	corner(checkLong, 1)
+
+	table.insert(swatches, {
+		button = swatchButton,
+		ring = swatchRing,
+		fill = swatchFill,
+		check = check,
+		hex = normalized,
+		color = swatchColor,
+		selected = false,
+	})
+end
+
+local customLabel = newLabel({
+	Name = "CustomLabel",
+	Position = UDim2.fromOffset(0, 88),
+	Size = UDim2.fromOffset(250, 18),
+	Text = "",
+	Font = Enum.Font.GothamMedium,
+	TextSize = 13,
+	TextColor3 = COLORS.textSoft,
+	Parent = settingsPage,
+})
+
+local hexLabel = newLabel({
+	Name = "HexLabel",
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, 0, 0, 88),
+	Size = UDim2.fromOffset(130, 18),
+	Text = settings.accent,
+	Font = Enum.Font.RobotoMono,
+	TextSize = 13,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	TextColor3 = currentAccentText,
+	Parent = settingsPage,
+})
+
+-- --- Ползунки HSV ---
+local sliders = {}
+local sliderDefs = {
+	{ key = "h", row = 0 },
+	{ key = "s", row = 1 },
+	{ key = "v", row = 2 },
+}
+
+for _, def in ipairs(sliderDefs) do
+	local row = newFrame({
+		Name = "Row_" .. def.key,
+		Position = UDim2.fromOffset(0, 111 + def.row * 31),
+		Size = UDim2.fromOffset(CONTENT_W, 24),
+		Parent = settingsPage,
+	})
+
+	local label = newLabel({
+		Name = "Label",
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(98, 24),
+		Text = "",
+		Font = Enum.Font.Gotham,
+		TextSize = 13,
+		TextColor3 = COLORS.textSoft,
+		Parent = row,
+	})
+
+	local hit = newButton({
+		Name = "Track",
+		Position = UDim2.fromOffset(TRACK_X, 0),
+		Size = UDim2.fromOffset(TRACK_W, 24),
+		Parent = row,
+		ZIndex = 2,
+	})
+
+	-- Дорожка уже зоны нажатия на SLIDER_PAD с каждой стороны:
+	-- центр ползунка ходит ровно от левого края дорожки до правого.
+	local rail = newFrame({
+		Name = "Rail",
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, SLIDER_PAD, 0.5, 0),
+		Size = UDim2.new(1, -SLIDER_PAD * 2, 0, 8),
+		BackgroundColor3 = COLORS.white,
+		BackgroundTransparency = 0,
+		Parent = hit,
+	})
+	corner(rail, UDim.new(1, 0))
+	stroke(rail, COLORS.white, 0.84, 1)
+
+	local railGradient = Instance.new("UIGradient")
+	railGradient.Rotation = 0
+	if def.key == "h" then
+		railGradient.Color = HUE_SEQUENCE
+	else
+		railGradient.Color = ColorSequence.new(COLORS.white)
+	end
+	railGradient.Parent = rail
+
+	local handle = newFrame({
+		Name = "Handle",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0, SLIDER_PAD, 0.5, 0),
+		Size = UDim2.fromOffset(18, 18),
+		BackgroundColor3 = COLORS.white,
+		Parent = hit,
+		ZIndex = 2,
+	})
+	corner(handle, UDim.new(1, 0))
+	local handleStroke = stroke(handle, currentAccentText, 0, 3)
+
+	local handleScale = Instance.new("UIScale")
+	handleScale.Scale = 1
+	handleScale.Parent = handle
+
+	local valueLabel = newLabel({
+		Name = "Value",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		Size = UDim2.fromOffset(50, 24),
+		Text = "",
+		Font = Enum.Font.RobotoMono,
+		TextSize = 12,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextColor3 = COLORS.textMuted,
+		Parent = row,
+	})
+
+	sliders[def.key] = {
+		row = row,
+		label = label,
+		hit = hit,
+		rail = rail,
+		railGradient = railGradient,
+		handle = handle,
+		handleStroke = handleStroke,
+		handleScale = handleScale,
+		valueLabel = valueLabel,
+		dragging = false,
+	}
+end
+
+local divider = newFrame({
+	Name = "Divider",
+	Position = UDim2.fromOffset(0, 210),
+	Size = UDim2.fromOffset(CONTENT_W, 1),
+	BackgroundColor3 = COLORS.white,
+	BackgroundTransparency = 0.9,
+	Parent = settingsPage,
+})
+
+-- --- Секция «Язык» ---
+local languageTitle = newLabel({
+	Name = "LanguageTitle",
+	Position = UDim2.fromOffset(0, 222),
+	Size = UDim2.fromOffset(280, 20),
+	Text = "",
+	Font = Enum.Font.GothamBold,
+	TextSize = 16,
+	TextColor3 = COLORS.text,
+	Parent = settingsPage,
+})
+
+local languageHint = newLabel({
+	Name = "LanguageHint",
+	Position = UDim2.fromOffset(0, 244),
+	Size = UDim2.fromOffset(480, 15),
+	Text = "",
+	Font = Enum.Font.Gotham,
+	TextSize = 12,
+	TextColor3 = COLORS.textMuted,
+	Parent = settingsPage,
+})
+
+local langBar = newFrame({
+	Name = "LanguageBar",
+	Position = UDim2.fromOffset(0, 269),
+	Size = UDim2.fromOffset(CONTENT_W, 42),
+	BackgroundColor3 = COLORS.white,
+	BackgroundTransparency = 0.945,
+	Parent = settingsPage,
+})
+corner(langBar, 13)
+stroke(langBar, COLORS.white, 0.93, 1)
+
+local initialLangIndex = 1
+for i, option in ipairs(Shared.LANGUAGE_OPTIONS) do
+	if option.code == settings.language then
+		initialLangIndex = i
+		break
+	end
+end
+
+local langPill = newFrame({
+	Name = "Pill",
+	Position = UDim2.fromOffset(LANG_PAD + (initialLangIndex - 1) * LANG_SLOT_W, LANG_PAD),
+	Size = UDim2.new(0, LANG_SLOT_W, 0, 34),
+	BackgroundColor3 = currentAccent,
+	ClipsDescendants = true,
+	Parent = langBar,
+})
+corner(langPill, 10)
+stroke(langPill, COLORS.white, 0.86, 1)
+
+local langPillSheen = newFrame({
+	Name = "Sheen",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = COLORS.white,
+	Parent = langPill,
+})
+corner(langPillSheen, 10)
+addGradient(langPillSheen, ColorSequence.new(COLORS.white), { { 0, 0.80 }, { 0.55, 0.96 }, { 1, 1 } }, 90)
+
+local langButtons = {}
+for i, option in ipairs(Shared.LANGUAGE_OPTIONS) do
+	local langButton = newButton({
+		Name = "Lang_" .. option.code,
+		Position = UDim2.fromOffset(LANG_PAD + (i - 1) * LANG_SLOT_W, LANG_PAD),
+		Size = UDim2.new(0, LANG_SLOT_W, 0, 34),
+		Text = option.label,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 14,
+		TextColor3 = if option.code == settings.language then currentContrast else COLORS.tabIdle,
+		Parent = langBar,
+		ZIndex = 2,
+	})
+	langButtons[option.code] = langButton
+end
+
+-- --- Ручка изменения размера панели (правый нижний угол) ---
+local resizeHandle = newFrame({
+	Name = "ResizeHandle",
+	AnchorPoint = Vector2.new(1, 1),
+	Position = UDim2.new(1, -5, 1, -5),
+	Size = UDim2.fromOffset(30, 30),
+	BackgroundColor3 = COLORS.white,
+	BackgroundTransparency = 1,
+	Active = false, -- не перехватывает ввод: камера вращается и над ручкой
+	ZIndex = 20,
+	Parent = surface,
+})
+corner(resizeHandle, 8)
+
+local resizeDots = {}
+for i, offset in ipairs({ 20, 14, 8 }) do
+	local dot = newFrame({
+		Name = "Dot" .. i,
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -offset, 1, -offset),
+		Size = UDim2.fromOffset(3, 3),
+		BackgroundColor3 = COLORS.textMuted,
+		BackgroundTransparency = 0.35,
+		ZIndex = 2,
+		Parent = resizeHandle,
+	})
+	corner(dot, UDim.new(1, 0))
+	resizeDots[i] = dot
+end
+
+local function setResizeHandleHover(hover)
+	tweenProp(resizeHandle, "BackgroundTransparency", if hover then 0.9 else 1, 0.16)
+	for _, dot in ipairs(resizeDots) do
+		tweenProp(dot, "BackgroundTransparency", if hover then 0.08 else 0.35, 0.16)
+	end
+end
+resizeHandle.MouseEnter:Connect(function()
+	setResizeHandleHover(true)
+end)
+resizeHandle.MouseLeave:Connect(function()
+	setResizeHandleHover(false)
+end)
+
+-- --- Плавающая кнопка открытия ---
+local useKeyBadge = deviceType == "computer"
+local openWidth = if useKeyBadge then 176 else 128
+local openHeight = 48
+
+-- По умолчанию кнопка стоит в центре экрана; позиция хранится как точка её правого нижнего угла (AnchorPoint = 1, 1).
+local initialOpenViewport = screenResolution
+local openPos = Vector2.new(
+	initialOpenViewport.X / 2 + openWidth / 2,
+	initialOpenViewport.Y / 2 + openHeight / 2
+)
+local openMoved = false
+
+local openRoot = newFrame({
+	Name = "OpenRoot",
+	AnchorPoint = Vector2.new(1, 1),
+	Position = UDim2.fromOffset(openPos.X, openPos.Y),
+	Size = UDim2.fromOffset(openWidth, openHeight),
+	ZIndex = 20,
+	Parent = screenGui,
+})
+
+local function clampOpenPosXY(x, y)
+	local minX = math.min(openWidth + 4, viewportW)
+	local maxX = math.max(viewportW - 4, minX)
+	local minY = math.min(openHeight + 4, viewportH)
+	local maxY = math.max(viewportH - 4, minY)
+	return math.clamp(x, minX, maxX), math.clamp(y, minY, maxY)
+end
+
+local function clampOpenPos(pos)
+	local x, y = clampOpenPosXY(pos.X, pos.Y)
+	return Vector2.new(x, y)
+end
+
+local function applyOpenPos()
+	openPos = clampOpenPos(openPos)
+	openRoot.Position = UDim2.fromOffset(openPos.X, openPos.Y)
+end
+
+openPos = clampOpenPos(openPos)
+openRoot.Position = UDim2.fromOffset(openPos.X, openPos.Y)
+
+local openScale = Instance.new("UIScale")
+openScale.Scale = 1
+openScale.Parent = openRoot
+
+local openGlow = newFrame({
+	Name = "Glow",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.new(1, 10, 1, 10),
+	BackgroundColor3 = currentAccent,
+	BackgroundTransparency = 0.82,
+	ZIndex = 1,
+	Parent = openRoot,
+})
+corner(openGlow, 22)
+
+local openButton = newButton({
+	Name = "OpenButton",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = COLORS.white,
+	BackgroundTransparency = 0,
+	Parent = openRoot,
+	ZIndex = 2,
+})
+corner(openButton, 16)
+stroke(openButton, COLORS.white, 0.85, 1)
+addGradient(
+	openButton,
+	colorSequence({
+		{ 0, Color3.fromRGB(29, 39, 70) },
+		{ 1, Color3.fromRGB(12, 17, 32) },
+	}),
+	{ { 0, 0.04 }, { 1, 0.12 } },
+	90
+)
+
+local openIconX = if useKeyBadge then 18 else 22
+local openLabelX = if useKeyBadge then 46 else 50
+
+local openIcon = newFrame({
+	Name = "Icon",
+	Position = UDim2.fromOffset(openIconX, 0),
+	Size = UDim2.fromOffset(18, 48),
+	Parent = openButton,
+})
+
+local openIconBars = {}
+local openBarDefs = {
+	{ y = 15, w = 15 },
+	{ y = 22, w = 10 },
+	{ y = 29, w = 15 },
+}
+for i, barDef in ipairs(openBarDefs) do
+	local bar = newFrame({
+		Name = "Bar" .. i,
+		Position = UDim2.fromOffset(0, barDef.y),
+		Size = UDim2.fromOffset(barDef.w, 3),
+		BackgroundColor3 = currentAccentText,
+		Parent = openIcon,
+	})
+	corner(bar, UDim.new(1, 0))
+	table.insert(openIconBars, bar)
+end
+
+local openLabel = newLabel({
+	Name = "Label",
+	Position = UDim2.fromOffset(openLabelX, 0),
+	Size = UDim2.fromOffset(80, 48),
+	Text = "",
+	Font = Enum.Font.GothamMedium,
+	TextSize = 15,
+	TextColor3 = COLORS.text,
+	Parent = openButton,
+})
+
+-- Полоска-прогресс удержания (появляется только при удержании пальцем)
+local openHoldTrack = newFrame({
+	Name = "HoldTrack",
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 1, -7),
+	Size = UDim2.new(1, -28, 0, 3),
+	BackgroundColor3 = COLORS.white,
+	BackgroundTransparency = 0.86,
+	Visible = false,
+	Parent = openButton,
+	ZIndex = 3,
+})
+corner(openHoldTrack, UDim.new(1, 0))
+
+local openHoldFill = newFrame({
+	Name = "Fill",
+	Size = UDim2.new(0, 0, 1, 0),
+	BackgroundColor3 = currentAccentText,
+	BackgroundTransparency = 0,
+	Parent = openHoldTrack,
+	ZIndex = 3,
+})
+corner(openHoldFill, UDim.new(1, 0))
+
+if useKeyBadge then
+	local keyBadge = newFrame({
+		Name = "KeyBadge",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -12, 0.5, 0),
+		Size = UDim2.fromOffset(46, 22),
+		BackgroundColor3 = COLORS.white,
+		BackgroundTransparency = 0.92,
+		Parent = openButton,
+	})
+	corner(keyBadge, 7)
+	newLabel({
+		Name = "KeyLabel",
+		Size = UDim2.fromScale(1, 1),
+		Text = "LCtrl",
+		Font = Enum.Font.GothamMedium,
+		TextSize = 10,
+		TextColor3 = COLORS.keyText,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Parent = keyBadge,
+	})
+end
+
+-- ============================================================
+-- 4.1. Пасхалка: «ошибка» в углу экрана при частом открытии меню
+-- ============================================================
+
+local EGG_OPEN_THRESHOLD = 25 -- каждое 25-е открытие меню
+local EGG_VISIBLE_TIME = 8 -- сколько секунд висит «ошибка»
+local EGG_BODY_TEXT = "Бля а может хавтит дрочить эту ебанную кнопку далбаеб??"
+
+local EGG_COLORS = {
+	cardTop = Color3.fromRGB(52, 18, 26),
+	cardBottom = Color3.fromRGB(24, 10, 15),
+	border = Color3.fromRGB(248, 113, 113),
+	iconBg = Color3.fromRGB(127, 29, 29),
+	icon = Color3.fromRGB(254, 202, 202),
+	title = Color3.fromRGB(254, 202, 202),
+	text = Color3.fromRGB(255, 241, 242),
+	close = Color3.fromRGB(254, 202, 202),
+}
+
+local eggRoot = newFrame({
+	Name = "EasterEggToast",
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -20, 0, 16),
+	Size = UDim2.fromOffset(360, 104),
+	BackgroundColor3 = COLORS.white,
+	BackgroundTransparency = 0,
+	Active = false, -- не перехватывает ввод (камера вращается и над уведомлением)
+	Visible = false,
+	ZIndex = 60,
+	Parent = screenGui,
+})
+corner(eggRoot, 14)
+addGradient(
+	eggRoot,
+	colorSequence({
+		{ 0, EGG_COLORS.cardTop },
+		{ 1, EGG_COLORS.cardBottom },
+	}),
+	{ { 0, 0.04 }, { 1, 0.08 } },
+	115
+)
+stroke(eggRoot, EGG_COLORS.border, 0.45, 1)
+
+local eggIconBg = newFrame({
+	Name = "IconBg",
+	Position = UDim2.fromOffset(14, 14),
+	Size = UDim2.fromOffset(34, 34),
+	BackgroundColor3 = EGG_COLORS.iconBg,
+	BackgroundTransparency = 0.15,
+	ZIndex = 2,
+	Parent = eggRoot,
+})
+corner(eggIconBg, 10)
+stroke(eggIconBg, EGG_COLORS.border, 0.72, 1)
+
+newLabel({
+	Name = "IconLabel",
+	Size = UDim2.fromScale(1, 1),
+	Text = "!",
+	Font = Enum.Font.GothamBold,
+	TextSize = 22,
+	TextColor3 = EGG_COLORS.icon,
+	TextXAlignment = Enum.TextXAlignment.Center,
+	ZIndex = 3,
+	Parent = eggIconBg,
+})
+
+local eggTitle = newLabel({
+	Name = "Title",
+	Position = UDim2.fromOffset(58, 14),
+	Size = UDim2.new(1, -58 - 40, 0, 18),
+	Text = tr("egg.title"),
+	Font = Enum.Font.GothamBold,
+	TextSize = 15,
+	TextColor3 = EGG_COLORS.title,
+	ZIndex = 2,
+	Parent = eggRoot,
+})
+
+local eggBody = newLabel({
+	Name = "Body",
+	Position = UDim2.fromOffset(58, 36),
+	Size = UDim2.new(1, -58 - 16, 0, 48),
+	Text = EGG_BODY_TEXT,
+	Font = Enum.Font.GothamMedium,
+	TextSize = 13,
+	TextColor3 = EGG_COLORS.text,
+	TextWrapped = true,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextYAlignment = Enum.TextYAlignment.Top,
+	ZIndex = 2,
+	Parent = eggRoot,
+})
+
+local eggClose = newButton({
+	Name = "CloseButton",
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -10, 0, 10),
+	Size = UDim2.fromOffset(24, 24),
+	BackgroundColor3 = COLORS.white,
+	BackgroundTransparency = 0.93,
+	ZIndex = 4,
+	Parent = eggRoot,
+})
+corner(eggClose, 8)
+stroke(eggClose, COLORS.white, 0.92, 1)
+
+local eggCloseIcon = newFrame({
+	Name = "Icon",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(10, 10),
+	ZIndex = 1,
+	Parent = eggClose,
+})
+for _, angle in ipairs({ 45, -45 }) do
+	local bar = newFrame({
+		Name = "Bar",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(10, 2),
+		BackgroundColor3 = EGG_COLORS.close,
+		Rotation = angle,
+		Parent = eggCloseIcon,
+	})
+	corner(bar, 1)
+end
+
+local eggToken = 0
+local eggFinalX = -20
+local eggFinalY = 16
+local eggSlideOffset = 46
+
+local eggMetrics = {
+	width = -1,
+	top = 0,
+	height = 0,
+	textWidth = 0,
+	bodyHeight = 0,
+	insetY = nil,
+}
+
+local function getEggMetrics()
+	local margin = if deviceType == "phone" then 12 else 20
+	local width = math.clamp(viewportW - margin * 2, 230, 380)
+	local cache = eggMetrics
+
+	if cache.width ~= width then
+		local textWidth = width - 58 - 16
+		local bodyHeight = 66
+		local ok, bounds = pcall(function()
+			return TextService:GetTextSize(EGG_BODY_TEXT, 13, Enum.Font.GothamMedium, Vector2.new(textWidth, 10000))
+		end)
+		if ok and typeof(bounds) == "Vector2" then
+			bodyHeight = math.ceil(bounds.Y)
+		end
+		cache.width = width
+		cache.textWidth = textWidth
+		cache.bodyHeight = bodyHeight
+		cache.height = 36 + bodyHeight + 14
+	end
+
+	if cache.insetY == nil then
+		local insetY = 0
+		pcall(function()
+			local inset = GuiService:GetGuiInset()
+			if typeof(inset) == "Vector2" then
+				insetY = inset.Y
+			end
+		end)
+		cache.insetY = insetY
+		cache.top = math.max(insetY, 0) + 12
+	end
+
+	return margin, cache.top, width, cache.height, cache.textWidth, cache.bodyHeight
+end
+
+local function layoutEasterEgg(applyPosition)
+	local margin, top, width, height, textWidth, bodyHeight = getEggMetrics()
+	eggFinalX = -margin
+	eggFinalY = top
+	eggRoot.Size = UDim2.fromOffset(width, height)
+	eggBody.Size = UDim2.fromOffset(textWidth, bodyHeight)
+	if applyPosition and eggRoot.Visible then
+		cancelTween(eggRoot, "Position")
+		eggRoot.Position = UDim2.new(1, eggFinalX, 0, eggFinalY)
+	end
+end
+
+local function hideEasterEgg()
+	if not eggRoot.Visible then
+		return
+	end
+	eggToken += 1
+	local token = eggToken
+
+	cancelTween(eggRoot, "Position")
+	cancelTween(eggRoot, "Rotation")
+	eggRoot.Rotation = 0
+
+	local slideOut = tweenProp(
+		eggRoot,
+		"Position",
+		UDim2.new(1, eggSlideOffset, 0, eggFinalY),
+		0.22,
+		Enum.EasingStyle.Quad,
+		Enum.EasingDirection.In
+	)
+	slideOut.Completed:Once(function(state)
+		if state == Enum.PlaybackState.Completed and token == eggToken then
+			eggRoot.Visible = false
+			eggRoot.Rotation = 0
+		end
+	end)
+end
+
+local function showEasterEgg()
+	eggToken += 1
+	local token = eggToken
+
+	layoutEasterEgg(false)
+	eggTitle.Text = tr("egg.title")
+	eggBody.Text = tr("egg.body")
+
+	cancelTween(eggRoot, "Position")
+	cancelTween(eggRoot, "Rotation")
+	eggRoot.Rotation = 0
+	eggRoot.Visible = true
+	eggRoot.Position = UDim2.new(1, eggSlideOffset, 0, eggFinalY)
+
+	local slideIn = tweenProp(
+		eggRoot,
+		"Position",
+		UDim2.new(1, eggFinalX, 0, eggFinalY),
+		0.3,
+		Enum.EasingStyle.Quint,
+		Enum.EasingDirection.Out
+	)
+
+	-- Короткая «тряска» после появления, как у настоящего окна ошибки
+	slideIn.Completed:Once(function(state)
+		if state ~= Enum.PlaybackState.Completed or token ~= eggToken or not eggRoot.Visible then
+			return
+		end
+		task.delay(0.02, function()
+			if token == eggToken and eggRoot.Visible then
+				tweenProp(eggRoot, "Rotation", 1.3, 0.05)
+			end
+		end)
+		task.delay(0.08, function()
+			if token == eggToken and eggRoot.Visible then
+				tweenProp(eggRoot, "Rotation", -1.0, 0.06)
+			end
+		end)
+		task.delay(0.15, function()
+			if token == eggToken and eggRoot.Visible then
+				tweenProp(eggRoot, "Rotation", 0.5, 0.06)
+			end
+		end)
+		task.delay(0.22, function()
+			if token == eggToken and eggRoot.Visible then
+				tweenProp(eggRoot, "Rotation", 0, 0.06)
+			end
+		end)
+	end)
+
+	task.delay(EGG_VISIBLE_TIME, function()
+		if token == eggToken then
+			hideEasterEgg()
+		end
+	end)
+end
+
+eggClose.Activated:Connect(hideEasterEgg)
+eggClose.MouseEnter:Connect(function()
+	tweenProp(eggClose, "BackgroundTransparency", 0.86, 0.14)
+end)
+eggClose.MouseLeave:Connect(function()
+	tweenProp(eggClose, "BackgroundTransparency", 0.93, 0.18)
+end)
+
+local menuOpenCount = 0
+
+local function registerMenuOpen()
+	menuOpenCount += 1
+	if menuOpenCount % EGG_OPEN_THRESHOLD == 0 then
+		showEasterEgg()
+	end
+end
+
+-- ============================================================
+-- 4.2. Подсказка о багах (тост в левом нижнем углу)
+-- ============================================================
+
+local HINT_MIN_DELAY = 60 * 60 -- первый и последующие показы: раз в 1–7 часов
+local HINT_MAX_DELAY = 7 * 60 * 60
+local HINT_VISIBLE_TIME = 12
+local HINT_MARGIN = if deviceType == "phone" then 12 else 20
+local HINT_COLORS = {
+	cardTop = Color3.fromRGB(23, 26, 38),
+	cardBottom = Color3.fromRGB(13, 15, 24),
+	accent = Color3.fromRGB(88, 101, 242),
+	accentSoft = Color3.fromRGB(114, 137, 218),
+	text = Color3.fromRGB(237, 241, 255),
+	faint = Color3.fromRGB(174, 183, 214),
+}
+
+local hintRoot = newFrame({
+	Name = "BugReportHint",
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.new(0, -420, 1, -HINT_MARGIN),
+	Size = UDim2.fromOffset(360, 64),
+	BackgroundColor3 = Color3.fromRGB(16, 18, 28),
+	BackgroundTransparency = 0.03,
+	Visible = false,
+	ZIndex = 55,
+	Parent = screenGui,
+})
+corner(hintRoot, 12)
+addGradient(
+	hintRoot,
+	colorSequence({
+		{ 0, HINT_COLORS.cardTop },
+		{ 1, HINT_COLORS.cardBottom },
+	}),
+	{ { 0, 0.05 }, { 1, 0.09 } },
+	115
+)
+stroke(hintRoot, HINT_COLORS.accent, 0.35, 1)
+
+local hintIcon = newFrame({
+	Name = "Icon",
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 14, 0.5, 0),
+	Size = UDim2.fromOffset(32, 32),
+	BackgroundColor3 = HINT_COLORS.accent,
+	BackgroundTransparency = 0.05,
+	ZIndex = 2,
+	Parent = hintRoot,
+})
+corner(hintIcon, 9)
+stroke(hintIcon, HINT_COLORS.accentSoft, 0.55, 1)
+
+newLabel({
+	Name = "IconLabel",
+	Size = UDim2.fromScale(1, 1),
+	Text = "D",
+	Font = Enum.Font.GothamBold,
+	TextSize = 17,
+	TextColor3 = HINT_COLORS.text,
+	TextXAlignment = Enum.TextXAlignment.Center,
+	ZIndex = 3,
+	Parent = hintIcon,
+})
+
+local hintLabel = newLabel({
+	Name = "Text",
+	Position = UDim2.fromOffset(58, 8),
+	Size = UDim2.new(1, -58 - 32, 1, -16),
+	Text = "",
+	Font = Enum.Font.GothamMedium,
+	TextSize = 12,
+	TextColor3 = HINT_COLORS.text,
+	TextWrapped = true,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextYAlignment = Enum.TextYAlignment.Center,
+	ZIndex = 2,
+	Parent = hintRoot,
+})
+
+local hintClose = newButton({
+	Name = "CloseButton",
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -8, 0, 8),
+	Size = UDim2.fromOffset(20, 20),
+	BackgroundColor3 = HINT_COLORS.text,
+	BackgroundTransparency = 0.92,
+	ZIndex = 3,
+	Parent = hintRoot,
+})
+corner(hintClose, 6)
+stroke(hintClose, HINT_COLORS.text, 0.9, 1)
+
+local hintCloseIcon = newFrame({
+	Name = "Icon",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(8, 8),
+	ZIndex = 1,
+	Parent = hintClose,
+})
+for _, angle in ipairs({ 45, -45 }) do
+	local bar = newFrame({
+		Name = "Bar",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(8, 2),
+		BackgroundColor3 = HINT_COLORS.faint,
+		Rotation = angle,
+		ZIndex = 2,
+		Parent = hintCloseIcon,
+	})
+	corner(bar, 1)
+end
+
+local hintVisible = false
+local hintDestroyed = false
+local hintToken = 0
+local hintWidth = 360
+local showHint
+local scheduleHint
+
+local function layoutHint(applyPosition)
+	hintWidth = math.clamp(viewportW - HINT_MARGIN * 2, 200, 360)
+	local text = tr("hint.bugReport")
+	local textWidth = hintWidth - 58 - 32
+	local textHeight = 40
+	local ok, bounds = pcall(function()
+		return TextService:GetTextSize(text, 12, Enum.Font.GothamMedium, Vector2.new(textWidth, 10000))
+	end)
+	if ok and typeof(bounds) == "Vector2" then
+		textHeight = math.ceil(bounds.Y)
+	end
+	hintRoot.Size = UDim2.fromOffset(hintWidth, math.max(64, textHeight + 20))
+	if applyPosition and hintRoot.Visible then
+		cancelTween(hintRoot, "Position")
+		hintRoot.Position = UDim2.new(0, HINT_MARGIN, 1, -HINT_MARGIN)
+	end
+end
+
+local function hideHint(animate)
+	if not hintVisible then
+		return
+	end
+	hintVisible = false
+	cancelTween(hintRoot, "Position")
+	if not animate then
+		hintRoot.Visible = false
+		return
+	end
+	tweenProp(
+		hintRoot,
+		"Position",
+		UDim2.new(0, -hintWidth - 40, 1, -HINT_MARGIN),
+		0.28,
+		Enum.EasingStyle.Quad,
+		Enum.EasingDirection.In
+	)
+	task.delay(0.3, function()
+		if not hintVisible then
+			hintRoot.Visible = false
+		end
+	end)
+end
+
+showHint = function(token)
+	if hintDestroyed then
+		return
+	end
+	layoutHint(false)
+	hintLabel.Text = tr("hint.bugReport")
+	hintRoot.Visible = true
+	hintVisible = true
+	cancelTween(hintRoot, "Position")
+	hintRoot.Position = UDim2.new(0, -hintWidth - 40, 1, -HINT_MARGIN)
+	tweenProp(
+		hintRoot,
+		"Position",
+		UDim2.new(0, HINT_MARGIN, 1, -HINT_MARGIN),
+		0.35,
+		Enum.EasingStyle.Back,
+		Enum.EasingDirection.Out
+	)
+	task.delay(HINT_VISIBLE_TIME, function()
+		if token ~= hintToken or not hintVisible then
+			return
+		end
+		hideHint(true)
+		task.delay(0.35, function()
+			if token == hintToken and not hintDestroyed then
+				scheduleHint()
+			end
+		end)
+	end)
+end
+
+scheduleHint = function()
+	if hintDestroyed then
+		return
+	end
+	hintToken += 1
+	local token = hintToken
+	task.delay(math.random(HINT_MIN_DELAY, HINT_MAX_DELAY), function()
+		if token ~= hintToken or hintDestroyed then
+			return
+		end
+		showHint(token)
+	end)
+end
+
+hintClose.Activated:Connect(function()
+	if not hintVisible or hintDestroyed then
+		return
+	end
+	hintToken += 1
+	local token = hintToken
+	hideHint(true)
+	task.delay(0.35, function()
+		if token == hintToken and not hintDestroyed then
+			scheduleHint()
+		end
+	end)
+end)
+hintClose.MouseEnter:Connect(function()
+	tweenProp(hintClose, "BackgroundTransparency", 0.86, 0.14)
+end)
+hintClose.MouseLeave:Connect(function()
+	tweenProp(hintClose, "BackgroundTransparency", 0.92, 0.18)
+end)
+
+-- ============================================================
+-- 5. Тема: список элементов, перекрашиваемых под акцент
+-- ============================================================
+
+local themeTargets = {
+	accent = {},
+	contrast = {},
+	accentText = {},
+}
+
+local function addThemeTarget(obj, prop, kind)
+	local group = themeTargets[kind]
+	group[#group + 1] = { obj = obj, prop = prop }
+end
+
+addThemeTarget(tabPill, "BackgroundColor3", "accent")
+addThemeTarget(brandMark, "BackgroundColor3", "accent")
+for _, dot in ipairs(brandDots) do
+	addThemeTarget(dot, "BackgroundColor3", "contrast")
+end
+addThemeTarget(langPill, "BackgroundColor3", "accent")
+addThemeTarget(glowFar, "BackgroundColor3", "accent")
+addThemeTarget(glowMid, "BackgroundColor3", "accent")
+addThemeTarget(glowNear, "BackgroundColor3", "accent")
+addThemeTarget(openGlow, "BackgroundColor3", "accent")
+for _, bar in ipairs(openIconBars) do
+	addThemeTarget(bar, "BackgroundColor3", "accentText")
+end
+addThemeTarget(openHoldFill, "BackgroundColor3", "accentText")
+addThemeTarget(hexLabel, "TextColor3", "accentText")
+for _, key in ipairs({ "h", "s", "v" }) do
+	addThemeTarget(sliders[key].handleStroke, "Color", "accentText")
+end
+
+-- ============================================================
+-- 6. Статус сохранения, переводы и переключение вкладок
+-- ============================================================
+
+local function setSaveStatus(status)
+	saveStatus = status
+	statusLabel.Text = tr("status." .. status)
+	local color = STATUS_COLORS[status] or STATUS_COLORS.sessionOnly
+	tweenProp(statusLabel, "TextColor3", color, 0.2)
+end
+
+local saveDebounceToken = 0
+local saveWorkerRunning = false
+
+local function scheduleSave()
+	if not saveRemote then
+		if saveStatus ~= "sessionOnly" then
+			setSaveStatus("sessionOnly")
+		end
+		return
+	end
+
+	saveDebounceToken += 1
+	local token = saveDebounceToken
+	if saveStatus ~= "saving" then
+		setSaveStatus("saving")
+	end
+
+	-- Один фоновый воркер на все изменения (без нового task.delay на каждое движение ползунка).
+	if saveWorkerRunning then
+		return
+	end
+	saveWorkerRunning = true
+
+	task.spawn(function()
+		while true do
+			task.wait(Shared.SAVE_DEBOUNCE)
+			if token == saveDebounceToken then
+				break
+			end
+			token = saveDebounceToken
+		end
+		saveWorkerRunning = false
+
+		local payload = {
+			accent = settings.accent,
+			language = settings.language,
+		}
+		local ok, result = pcall(function()
+			return saveRemote:InvokeServer(payload)
+		end)
+
+		if token ~= saveDebounceToken then
+			return
+		end
+
+		if ok and type(result) == "table" and result.ok == true then
+			setSaveStatus("saved")
+		else
+			if not ok then
+				warn("[MiniMenu] Ошибка сохранения:", result)
+			end
+			setSaveStatus("error")
+		end
+	end)
+end
+
+local function applyLanguage()
+	titleLabel.Text = tr("title")
+
+	for tabName, tabButton in pairs(tabs) do
+		tabButton.Text = tr("tabs." .. tabName)
+	end
+
+	statusLabel.Text = tr("status." .. saveStatus)
+
+	colorTitle.Text = tr("color.title")
+	colorHint.Text = tr("color.hint")
+	customLabel.Text = tr("color.custom")
+
+	languageTitle.Text = tr("language.title")
+	languageHint.Text = tr("language.hint")
+
+	eggTitle.Text = tr("egg.title")
+	eggBody.Text = EGG_BODY_TEXT
+	if eggRoot.Visible then
+		layoutEasterEgg(true)
+	end
+
+	for key, slider in pairs(sliders) do
+		slider.label.Text = tr(SLIDER_LABEL_KEYS[key])
+	end
+
+	openLabel.Text = tr("menuButton")
+
+	hintLabel.Text = tr("hint.bugReport")
+	if hintRoot.Visible then
+		layoutHint(true)
+	end
+end
+
+local function applyThemeProp(obj, prop, value, animate)
+	if animate then
+		if obj[prop] ~= value or isTweenActive(obj, prop) then
+			tweenProp(obj, prop, value, 0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		end
+	else
+		setProp(obj, prop, value)
+	end
+end
+
+local function applyThemeGroup(targets, value, animate)
+	for i = 1, #targets do
+		local target = targets[i]
+		applyThemeProp(target.obj, target.prop, value, animate)
+	end
+end
+
+local function applyTheme(accentColor, animate)
+	currentAccent = accentColor
+	currentContrast = Shared.getContrastTextColor(accentColor)
+	currentAccentText = Shared.getAccentTextColor(accentColor)
+
+	applyThemeGroup(themeTargets.accent, currentAccent, animate)
+	applyThemeGroup(themeTargets.contrast, currentContrast, animate)
+	applyThemeGroup(themeTargets.accentText, currentAccentText, animate)
+
+	-- Синхронизируем акцент с перенесёнными вкладками и автофармами.
+	Shared.MigratedBridge.theme.accent = accentColor
+	for i = 1, #Shared.MigratedBridge.listeners do
+		Shared.MigratedBridge.listeners[i]()
+	end
+
+	local activeTabButton = tabs[activeTab]
+	if activeTabButton then
+		applyThemeProp(activeTabButton, "TextColor3", currentContrast, animate)
+	end
+
+	local activeLangButton = langButtons[settings.language]
+	if activeLangButton then
+		applyThemeProp(activeLangButton, "TextColor3", currentContrast, animate)
+	end
+end
+
+local function refreshSwatches()
+	-- settings.accent всегда нормализован (sanitizeSettings / applyColor).
+	local activeHex = settings.accent
+
+	for _, swatch in ipairs(swatches) do
+		local selected = swatch.hex == activeHex
+		if swatch.selected ~= selected then
+			swatch.selected = selected
+
+			if selected then
+				swatch.ring.Transparency = 0
+				swatch.check.Visible = true
+				tweenProp(swatch.fill, "Size", UDim2.fromOffset(20, 20), 0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			else
+				swatch.ring.Transparency = 1
+				swatch.check.Visible = false
+				tweenProp(swatch.fill, "Size", UDim2.fromOffset(24, 24), 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			end
+		end
+	end
+end
+
+local function sliderPosition(normalized)
+	local x = SLIDER_PAD + math.clamp(normalized, 0, 1) * (TRACK_W - SLIDER_PAD * 2)
+	return UDim2.new(0, x, 0.5, 0)
+end
+
+local sliderVisuals = {
+	lastSHue = -1,
+	lastVHue = -1,
+	lastVSat = -1,
+}
+
+local function updateSliderHandle(slider, normalized, animate)
+	if animate then
+		tweenProp(slider.handle, "Position", sliderPosition(normalized), 0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	else
+		setProp(slider.handle, "Position", sliderPosition(normalized))
+	end
+end
+
+local function setLabelText(label, text)
+	if label.Text ~= text then
+		label.Text = text
+	end
+end
+
+-- changedKey задаётся при перетаскивании одного ползунка: обновляем только его и нужные градиенты.
+local function updateSliderVisuals(animate, changedKey)
+	local cache = sliderVisuals
+	local updateS = changedKey == nil or changedKey == "h"
+	local updateV = changedKey == nil or changedKey == "h" or changedKey == "s"
+
+	if updateS and cache.lastSHue ~= hsv.h then
+		cache.lastSHue = hsv.h
+		sliders.s.railGradient.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+			ColorSequenceKeypoint.new(1, Shared.hsvToColor3(hsv.h, 1, 1)),
+		})
+	end
+	if updateV and (cache.lastVHue ~= hsv.h or cache.lastVSat ~= hsv.s) then
+		cache.lastVHue = hsv.h
+		cache.lastVSat = hsv.s
+		sliders.v.railGradient.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.new(0, 0, 0)),
+			ColorSequenceKeypoint.new(1, Shared.hsvToColor3(hsv.h, hsv.s, 1)),
+		})
+	end
+
+	if changedKey == nil then
+		updateSliderHandle(sliders.h, hsv.h, animate)
+		updateSliderHandle(sliders.s, hsv.s, animate)
+		updateSliderHandle(sliders.v, hsv.v, animate)
+		setLabelText(sliders.h.valueLabel, string.format("%d°", math.floor(hsv.h * 360 + 0.5) % 360))
+		setLabelText(sliders.s.valueLabel, string.format("%d%%", math.floor(hsv.s * 100 + 0.5)))
+		setLabelText(sliders.v.valueLabel, string.format("%d%%", math.floor(hsv.v * 100 + 0.5)))
+		return
+	end
+
+	if changedKey == "h" then
+		updateSliderHandle(sliders.h, hsv.h, false)
+		setLabelText(sliders.h.valueLabel, string.format("%d°", math.floor(hsv.h * 360 + 0.5) % 360))
+	elseif changedKey == "s" then
+		updateSliderHandle(sliders.s, hsv.s, false)
+		setLabelText(sliders.s.valueLabel, string.format("%d%%", math.floor(hsv.s * 100 + 0.5)))
+	elseif changedKey == "v" then
+		updateSliderHandle(sliders.v, hsv.v, false)
+		setLabelText(sliders.v.valueLabel, string.format("%d%%", math.floor(hsv.v * 100 + 0.5)))
+	end
+end
+
+local function applyColor(color, animate, changedKey)
+	local hex = Shared.color3ToHex(color)
+	settings.accent = hex
+	if hexLabel.Text ~= hex then
+		hexLabel.Text = hex
+	end
+	applyTheme(color, animate)
+	refreshSwatches()
+	updateSliderVisuals(animate, changedKey)
+end
+
+local function setLanguage(code, animate)
+	if not Shared.isValidLanguage(code) then
+		return
+	end
+
+	settings.language = code
+	applyLanguage()
+
+	local index = 1
+	for i, option in ipairs(Shared.LANGUAGE_OPTIONS) do
+		if option.code == code then
+			index = i
+			break
+		end
+	end
+
+	local pillPosition = UDim2.fromOffset(LANG_PAD + (index - 1) * LANG_SLOT_W, LANG_PAD)
+	if animate then
+		tweenProp(langPill, "Position", pillPosition, 0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	else
+		setProp(langPill, "Position", pillPosition)
+	end
+
+	for optionCode, button in pairs(langButtons) do
+		local target = if optionCode == code then currentContrast else COLORS.tabIdle
+		if animate then
+			tweenProp(button, "TextColor3", target, 0.22)
+		else
+			setProp(button, "TextColor3", target)
+		end
+	end
+end
+
+local pageToken = 0
+
+local function setPagesInstant(tabName)
+	for name, page in pairs(pages) do
+		cancelTween(page, "GroupTransparency")
+		cancelTween(page, "Position")
+		page.Position = UDim2.fromScale(0, 0)
+		page.GroupTransparency = if name == tabName then 0 else 1
+		page.Visible = name == tabName
+	end
+end
+
+local function switchTab(tabName, instant)
+	if not pages[tabName] or not tabs[tabName] then
+		return
+	end
+	if tabName == activeTab and not instant then
+		return
+	end
+
+	local oldTab = activeTab
+	local oldIndex = TAB_INDEX[oldTab] or 1
+	local newIndex = TAB_INDEX[tabName] or 1
+	local direction = if newIndex >= oldIndex then 1 else -1
+	activeTab = tabName
+
+	local pillPosition = UDim2.fromOffset(TAB_PAD + (newIndex - 1) * TAB_SLOT_W, TAB_PAD)
+	if instant then
+		setProp(tabPill, "Position", pillPosition)
+	else
+		tweenProp(tabPill, "Position", pillPosition, 0.34, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	end
+
+	for name, button in pairs(tabs) do
+		local targetColor = if name == tabName then currentContrast else COLORS.tabIdle
+		if instant then
+			setProp(button, "TextColor3", targetColor)
+		else
+			tweenProp(button, "TextColor3", targetColor, 0.22)
+		end
+	end
+
+	if instant then
+		pageToken += 1
+		setPagesInstant(tabName)
+		return
+	end
+
+	local oldPage = pages[oldTab]
+	local newPage = pages[tabName]
+	if not oldPage or not newPage or oldPage == newPage then
+		pageToken += 1
+		setPagesInstant(tabName)
+		return
+	end
+
+	pageToken += 1
+	local token = pageToken
+
+	-- Сбрасываем страницы, не участвующие в новом переходе (защита от быстрых кликов).
+	for _, page in pairs(pages) do
+		if page ~= oldPage and page ~= newPage then
+			cancelTween(page, "GroupTransparency")
+			cancelTween(page, "Position")
+			page.Visible = false
+			page.Position = UDim2.fromScale(0, 0)
+			page.GroupTransparency = 1
+		end
+	end
+
+	cancelTween(oldPage, "GroupTransparency")
+	cancelTween(oldPage, "Position")
+	cancelTween(newPage, "GroupTransparency")
+	cancelTween(newPage, "Position")
+
+	oldPage.Visible = true
+	oldPage.Position = UDim2.fromScale(0, 0)
+	oldPage.GroupTransparency = 0
+
+	newPage.Visible = true
+	newPage.Position = UDim2.new(0, direction * 24, 0, 0)
+	newPage.GroupTransparency = 1
+
+	tweenProp(oldPage, "GroupTransparency", 1, 0.16)
+	tweenProp(oldPage, "Position", UDim2.new(0, -direction * 24, 0, 0), 0.2)
+	tweenProp(newPage, "GroupTransparency", 0, 0.24)
+	tweenProp(newPage, "Position", UDim2.fromScale(0, 0), 0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+	task.delay(0.2, function()
+		if token ~= pageToken then
+			return
+		end
+		oldPage.Visible = false
+		oldPage.Position = UDim2.fromScale(0, 0)
+		oldPage.GroupTransparency = 1
+	end)
+end
+
+-- ============================================================
+-- 7. Открытие, закрытие и адаптивный масштаб
+-- ============================================================
+
+local function getPanelMargin()
+	if deviceType == "phone" then
+		return 14
+	elseif deviceType == "tablet" then
+		return 24
+	end
+	return 28
+end
+
+local function getFitScale()
+	local margin = getPanelMargin()
+	local scaleX = (viewportW - margin * 2) / PANEL_W
+	local scaleY = (viewportH - margin * 2) / PANEL_H
+	return math.min(scaleX, scaleY)
+end
+
+local function getBaseScale()
+	-- Панель в 2 раза больше прежней (исходный размер до уменьшения).
+	return math.clamp(math.min(1, getFitScale()), 0.3, 1)
+end
+
+local baseScale = getBaseScale()
+local userScale = DEFAULT_USER_SCALE -- старт: 80% базового размера, дальше меняется только вручную
+local isOpen = false
+local motionToken = 0
+local sliderDragStoppers = {}
+
+local function getMaxUserScale()
+	-- Не даём панели выйти за границы экрана; минимум — базовый размер.
+	local fitLimit = math.min(MAX_USER_SCALE, getFitScale() / baseScale)
+	return math.max(1, fitLimit)
+end
+
+local function clampUserScale(value)
+	return math.clamp(value, MIN_USER_SCALE, getMaxUserScale())
+end
+
+local function getTargetScale()
+	return baseScale * userScale
+end
+
+local function clampPanelCenterXY(x, y)
+	local scale = getTargetScale()
+	local halfW = (PANEL_W * scale) * 0.5
+	local halfH = (PANEL_H * scale) * 0.5
+	local halfViewportW = viewportW * 0.5
+	local halfViewportH = viewportH * 0.5
+	local minX = math.min(halfW, halfViewportW)
+	local maxX = math.max(viewportW - halfW, halfViewportW)
+	local minY = math.min(halfH, halfViewportH)
+	local maxY = math.max(viewportH - halfH, halfViewportH)
+	return math.clamp(x, minX, maxX), math.clamp(y, minY, maxY)
+end
+
+local function clampPanelCenter(center)
+	local x, y = clampPanelCenterXY(center.X, center.Y)
+	return Vector2.new(x, y)
+end
+
+local panelCenter = Vector2.new(viewportW / 2, viewportH / 2)
+local panelMoved = false -- пользователь уже двигал панель
+local panelDragging = false
+local panelDragStarted = false
+local PANEL_DRAG_SLOP = 4
+local PANEL_DRAG_SLOP_SQ = PANEL_DRAG_SLOP * PANEL_DRAG_SLOP
+local panelDragStart = Vector2.new(0, 0)
+local panelDragStartCenter = Vector2.new(0, 0)
+local panelMoveConn = nil
+local panelEndConn = nil
+local panelRenderConn = nil
+local panelPointerX = 0
+local panelPointerY = 0
+local panelPointerDirty = false
+
+-- Применяем перетаскивание панели не чаще одного раза за кадр.
+local function flushPanelDrag()
+	if not panelDragging or not panelPointerDirty then
+		return
+	end
+	panelPointerDirty = false
+	local dx = panelPointerX - panelDragStart.X
+	local dy = panelPointerY - panelDragStart.Y
+	if not panelDragStarted then
+		if dx * dx + dy * dy < PANEL_DRAG_SLOP_SQ then
+			return
+		end
+		panelDragStarted = true
+		panelMoved = true
+	end
+	local x, y = clampPanelCenterXY(panelDragStartCenter.X + dx, panelDragStartCenter.Y + dy)
+	panelCenter = Vector2.new(x, y)
+	panelRoot.Position = UDim2.fromOffset(x, y)
+end
+
+local function stopPanelDrag()
+	if not panelDragging then
+		return
+	end
+	panelDragging = false
+	panelDragStarted = false
+	panelPointerDirty = false
+	if panelMoveConn then
+		panelMoveConn:Disconnect()
+		panelMoveConn = nil
+	end
+	if panelEndConn then
+		panelEndConn:Disconnect()
+		panelEndConn = nil
+	end
+	if panelRenderConn then
+		panelRenderConn:Disconnect()
+		panelRenderConn = nil
+	end
+end
+
+-- Изменение размера панели за ручку в правом нижнем углу.
+local panelResizing = false
+local panelResizeStarted = false
+local PANEL_RESIZE_SLOP = 3
+local PANEL_RESIZE_SLOP_SQ = PANEL_RESIZE_SLOP * PANEL_RESIZE_SLOP
+local panelResizeStart = Vector2.new(0, 0)
+local panelResizeStartScale = 1
+local panelResizeStartW = 0
+local panelResizeStartH = 0
+local panelResizeDenom = 1
+local panelResizeTopLeft = Vector2.new(0, 0)
+local panelResizeMoveConn = nil
+local panelResizeEndConn = nil
+local panelResizeRenderConn = nil
+local panelResizePointerX = 0
+local panelResizePointerY = 0
+local panelResizePointerDirty = false
+
+-- Масштаб применяем не чаще раза за кадр; верхний левый угол панели остаётся на месте.
+local function flushPanelResize()
+	if not panelResizing or not panelResizePointerDirty then
+		return
+	end
+	panelResizePointerDirty = false
+	local dx = panelResizePointerX - panelResizeStart.X
+	local dy = panelResizePointerY - panelResizeStart.Y
+	if not panelResizeStarted then
+		if dx * dx + dy * dy < PANEL_RESIZE_SLOP_SQ then
+			return
+		end
+		panelResizeStarted = true
+		panelMoved = true
+	end
+
+	local ratio = 1 + (dx * panelResizeStartW + dy * panelResizeStartH) / panelResizeDenom
+	local minScale = baseScale * MIN_USER_SCALE
+	local maxScale = baseScale * getMaxUserScale()
+	local newScale = math.clamp(panelResizeStartScale * ratio, minScale, maxScale)
+	userScale = newScale / baseScale
+
+	local cx = panelResizeTopLeft.X + PANEL_W * newScale * 0.5
+	local cy = panelResizeTopLeft.Y + PANEL_H * newScale * 0.5
+	cx, cy = clampPanelCenterXY(cx, cy)
+	panelCenter = Vector2.new(cx, cy)
+	panelRoot.Position = UDim2.fromOffset(cx, cy)
+	panelScale.Scale = newScale
+end
+
+local function stopPanelResize()
+	if not panelResizing then
+		return
+	end
+	panelResizing = false
+	panelResizeStarted = false
+	panelResizePointerDirty = false
+	if panelResizeMoveConn then
+		panelResizeMoveConn:Disconnect()
+		panelResizeMoveConn = nil
+	end
+	if panelResizeEndConn then
+		panelResizeEndConn:Disconnect()
+		panelResizeEndConn = nil
+	end
+	if panelResizeRenderConn then
+		panelResizeRenderConn:Disconnect()
+		panelResizeRenderConn = nil
+	end
+end
+
+-- Состояние нажатия/перетаскивания плавающей кнопки «Меню»
+local OPEN_HOLD_TIME = 0.45 -- телефон/планшет: сколько держать кнопку, чтобы включить перетаскивание
+local OPEN_TOUCH_CANCEL_SLOP = 10 -- движение пальцем до задержки отменяет нажатие
+local OPEN_MOUSE_DRAG_SLOP = 6 -- ПК: сдвиг мышью сразу начинает перетаскивание
+local OPEN_TOUCH_CANCEL_SLOP_SQ = OPEN_TOUCH_CANCEL_SLOP * OPEN_TOUCH_CANCEL_SLOP
+local OPEN_MOUSE_DRAG_SLOP_SQ = OPEN_MOUSE_DRAG_SLOP * OPEN_MOUSE_DRAG_SLOP
+
+local openPressed = false
+local openPressInputType = nil
+local openPressToken = 0
+local openDragReady = false
+local openDragging = false
+local openDragStart = Vector2.new(0, 0)
+local openDragStartPos = Vector2.new(0, 0)
+local openRenderConn = nil
+local openMoveConn = nil
+local openEndConn = nil
+local openPointerX = 0
+local openPointerY = 0
+local openPointerDirty = false
+
+-- Перетаскивание плавающей кнопки тоже применяем не чаще раза за кадр.
+local function flushOpenDrag()
+	if not openDragging or not openPointerDirty then
+		return
+	end
+	openPointerDirty = false
+	local x, y = clampOpenPosXY(
+		openDragStartPos.X + (openPointerX - openDragStart.X),
+		openDragStartPos.Y + (openPointerY - openDragStart.Y)
+	)
+	openPos = Vector2.new(x, y)
+	openRoot.Position = UDim2.fromOffset(x, y)
+end
+
+local function hideOpenHoldProgress()
+	cancelTween(openHoldFill, "Size")
+	openHoldFill.Size = UDim2.new(0, 0, 1, 0)
+	openHoldTrack.Visible = false
+end
+
+local function showOpenHoldProgress()
+	openHoldTrack.Visible = true
+	cancelTween(openHoldFill, "Size")
+	openHoldFill.Size = UDim2.new(0, 0, 1, 0)
+	tweenProp(
+		openHoldFill,
+		"Size",
+		UDim2.new(1, 0, 1, 0),
+		OPEN_HOLD_TIME,
+		Enum.EasingStyle.Linear,
+		Enum.EasingDirection.Out
+	)
+end
+
+local function resetOpenPress(animate)
+	openPressToken += 1
+	openPressed = false
+	openPressInputType = nil
+	openDragReady = false
+	openDragging = false
+	openPointerDirty = false
+	if openRenderConn then
+		openRenderConn:Disconnect()
+		openRenderConn = nil
+	end
+	if openMoveConn then
+		openMoveConn:Disconnect()
+		openMoveConn = nil
+	end
+	if openEndConn then
+		openEndConn:Disconnect()
+		openEndConn = nil
+	end
+	hideOpenHoldProgress()
+
+	if openRoot.Visible and not isOpen then
+		if animate then
+			tweenProp(openScale, "Scale", 1, 0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			tweenProp(openGlow, "BackgroundTransparency", 0.82, 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		else
+			cancelTween(openScale, "Scale")
+			cancelTween(openGlow, "BackgroundTransparency")
+			openScale.Scale = 1
+			openGlow.BackgroundTransparency = 0.82
+		end
+	end
+end
+
+-- Закрытие по фону: только чистый клик/тап именно по фону.
+-- Перетаскивание панели/кнопки/ползунков и отпускание пальца где угодно меню не закрывают.
+local BACKDROP_TAP_SLOP = 12
+local BACKDROP_TAP_SLOP_SQ = BACKDROP_TAP_SLOP * BACKDROP_TAP_SLOP
+local backdropPressed = false
+local backdropPressType = nil
+local backdropPressX = 0
+local backdropPressY = 0
+local backdropMoveConn = nil
+local backdropEndConn = nil
+
+local function cancelBackdropPress()
+	backdropPressed = false
+	backdropPressType = nil
+	if backdropMoveConn then
+		backdropMoveConn:Disconnect()
+		backdropMoveConn = nil
+	end
+	if backdropEndConn then
+		backdropEndConn:Disconnect()
+		backdropEndConn = nil
+	end
+end
+
+local TOGGLE_ACTION = "MiniMenuToggle"
+local CLOSE_ACTION = "MiniMenuClose"
+local ESCAPE_PRIORITY = Enum.ContextActionPriority.High.Value + 10
+
+local function closeMenu()
+	if not isOpen then
+		return
+	end
+
+	isOpen = false
+	motionToken += 1
+	local token = motionToken
+
+	cancelBackdropPress()
+	ContextActionService:UnbindAction(CLOSE_ACTION)
+	for _, stopDrag in ipairs(sliderDragStoppers) do
+		stopDrag()
+	end
+	stopPanelDrag()
+	stopPanelResize()
+
+	backdrop.Active = false
+	cancelTween(backdrop, "BackgroundTransparency")
+	cancelTween(panelRoot, "Position")
+	cancelTween(panelScale, "Scale")
+	backdrop.BackgroundTransparency = 1
+
+	tweenProp(panelRoot, "Position", UDim2.fromOffset(panelCenter.X, panelCenter.Y + 18), 0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+	local scaleTween = tweenProp(
+		panelScale,
+		"Scale",
+		getTargetScale() * 0.93,
+		0.24,
+		Enum.EasingStyle.Quad,
+		Enum.EasingDirection.In
+	)
+
+	scaleTween.Completed:Once(function(state)
+		if state ~= Enum.PlaybackState.Completed or token ~= motionToken or isOpen then
+			return
+		end
+
+		panelRoot.Visible = false
+		backdrop.Visible = false
+		backdrop.BackgroundTransparency = 1
+
+		openRoot.Visible = true
+		cancelTween(openScale, "Scale")
+		openScale.Scale = 0.86
+		tweenProp(openScale, "Scale", 1, 0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		tweenProp(openGlow, "BackgroundTransparency", 0.82, 0.2)
+	end)
+end
+
+local function onEscapeAction(_, inputState)
+	if inputState == Enum.UserInputState.Begin then
+		closeMenu()
+	end
+	return Enum.ContextActionResult.Sink
+end
+
+local function openMenu()
+	if isOpen then
+		return
+	end
+
+	resetOpenPress(false)
+	isOpen = true
+	motionToken += 1
+	local token = motionToken
+
+	-- Прячем плавающую кнопку
+	cancelTween(openScale, "Scale")
+	tweenProp(openScale, "Scale", 0.86, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	task.delay(0.14, function()
+		if token == motionToken and isOpen then
+			openRoot.Visible = false
+			setProp(openScale, "Scale", 1)
+		end
+	end)
+
+	cancelTween(backdrop, "BackgroundTransparency")
+	backdrop.Visible = true
+	backdrop.Active = false
+	backdrop.BackgroundTransparency = 1
+
+	baseScale = getBaseScale()
+	userScale = clampUserScale(userScale)
+	local targetScale = getTargetScale()
+	if not panelMoved then
+		panelCenter = Vector2.new(viewportW / 2, viewportH / 2)
+	end
+	panelCenter = clampPanelCenter(panelCenter)
+
+	cancelTween(panelRoot, "Position")
+	cancelTween(panelScale, "Scale")
+	panelRoot.Visible = true
+	panelRoot.Position = UDim2.fromOffset(panelCenter.X, panelCenter.Y + 24)
+	panelScale.Scale = targetScale * 0.92
+
+	-- Без затемнения и блюра: фон остаётся полностью прозрачным.
+	tweenProp(panelRoot, "Position", UDim2.fromOffset(panelCenter.X, panelCenter.Y), 0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	tweenProp(panelScale, "Scale", targetScale, 0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+
+	ContextActionService:BindActionAtPriority(CLOSE_ACTION, onEscapeAction, false, ESCAPE_PRIORITY, Enum.KeyCode.Escape)
+	registerMenuOpen()
+end
+
+local function onToggleAction(_, inputState)
+	if UserInputService:GetFocusedTextBox() then
+		return Enum.ContextActionResult.Pass
+	end
+
+	if inputState == Enum.UserInputState.Begin then
+		if isOpen then
+			closeMenu()
+		else
+			openMenu()
+		end
+	end
+
+	return Enum.ContextActionResult.Sink
+end
+
+if deviceType == "computer" then
+	ContextActionService:BindAction(TOGGLE_ACTION, onToggleAction, false, Enum.KeyCode.LeftControl)
+end
+
+camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+	screenResolution = getViewportSize()
+	viewportW = screenResolution.X
+	viewportH = screenResolution.Y
+	screenGui:SetAttribute("ScreenWidth", math.floor(viewportW))
+	screenGui:SetAttribute("ScreenHeight", math.floor(viewportH))
+
+	stopPanelResize()
+	baseScale = getBaseScale()
+	userScale = clampUserScale(userScale)
+	local targetScale = getTargetScale()
+
+	if not panelMoved then
+		panelCenter = Vector2.new(viewportW / 2, viewportH / 2)
+	else
+		panelCenter = clampPanelCenter(panelCenter)
+	end
+
+	cancelTween(panelRoot, "Position")
+	if isOpen then
+		tweenProp(panelScale, "Scale", targetScale, 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		if panelDragging then
+			panelRoot.Position = UDim2.fromOffset(panelCenter.X, panelCenter.Y)
+		else
+			tweenProp(panelRoot, "Position", UDim2.fromOffset(panelCenter.X, panelCenter.Y), 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		end
+	else
+		cancelTween(panelScale, "Scale")
+		panelRoot.Position = UDim2.fromOffset(panelCenter.X, panelCenter.Y + 24)
+		panelScale.Scale = targetScale * 0.92
+	end
+
+	if not openMoved then
+		openPos = Vector2.new(viewportW / 2 + openWidth / 2, viewportH / 2 + openHeight / 2)
+	end
+	applyOpenPos()
+	layoutEasterEgg(true)
+	layoutHint(hintVisible)
+end)
+
+-- ============================================================
+-- 8. Обработчики элементов управления
+-- ============================================================
+
+-- Закрытие по фону: только чистый клик/тап по самому фону без смещения.
+-- Если начал тянуть панель, кнопку или ползунок — меню не закроется.
+backdrop.InputBegan:Connect(function(input)
+	if not isOpen then
+		return
+	end
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	-- Ввод проходит сквозь неактивные Frame, поэтому клики по самой панели игнорируем.
+	local scale = panelScale.Scale
+	if math.abs(input.Position.X - panelCenter.X) <= PANEL_W * scale * 0.5
+		and math.abs(input.Position.Y - panelCenter.Y) <= PANEL_H * scale * 0.5 then
+		return
+	end
+
+	cancelBackdropPress()
+	backdropPressed = true
+	backdropPressType = input.UserInputType
+	backdropPressX = input.Position.X
+	backdropPressY = input.Position.Y
+
+	backdropMoveConn = UserInputService.InputChanged:Connect(function(changed)
+		if not backdropPressed then
+			return
+		end
+		if backdropPressType == Enum.UserInputType.MouseButton1 then
+			if changed.UserInputType ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+			if not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+				cancelBackdropPress()
+				return
+			end
+		elseif changed.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+
+		local dx = changed.Position.X - backdropPressX
+		local dy = changed.Position.Y - backdropPressY
+		if dx * dx + dy * dy > BACKDROP_TAP_SLOP_SQ then
+			cancelBackdropPress()
+		end
+	end)
+
+	backdropEndConn = UserInputService.InputEnded:Connect(function(ended)
+		if not backdropPressed then
+			return
+		end
+		local endsPress = if backdropPressType == Enum.UserInputType.MouseButton1
+			then ended.UserInputType == Enum.UserInputType.MouseButton1
+			else ended.UserInputType == Enum.UserInputType.Touch
+		if not endsPress then
+			return
+		end
+
+		local dx = ended.Position.X - backdropPressX
+		local dy = ended.Position.Y - backdropPressY
+		local cleanTap = dx * dx + dy * dy <= BACKDROP_TAP_SLOP_SQ
+		cancelBackdropPress()
+
+		if cleanTap and isOpen and not panelDragging and not panelResizing then
+			closeMenu()
+		end
+	end)
+end)
+
+closeButton.Activated:Connect(closeMenu)
+
+-- Перетаскивание панели за заголовок (никогда не закрывает меню)
+dragArea.InputBegan:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	if not isOpen or panelDragging or panelResizing then
+		return
+	end
+
+	cancelBackdropPress()
+	panelDragging = true
+	panelDragStarted = false
+	panelDragStart = Vector2.new(input.Position.X, input.Position.Y)
+	panelPointerX = input.Position.X
+	panelPointerY = input.Position.Y
+	panelPointerDirty = false
+
+	-- Берём центр из Position панели, а не из AbsolutePosition:
+	-- AbsolutePosition считается от нижней границы топбара и даёт сдвиг вверх.
+	cancelTween(panelRoot, "Position")
+	local pos = panelRoot.Position
+	panelDragStartCenter = Vector2.new(
+		pos.X.Scale * viewportW + pos.X.Offset,
+		pos.Y.Scale * viewportH + pos.Y.Offset
+	)
+	panelCenter = clampPanelCenter(panelDragStartCenter)
+
+	panelRenderConn = RunService.RenderStepped:Connect(flushPanelDrag)
+
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		panelMoveConn = UserInputService.InputChanged:Connect(function(changed)
+			if changed.UserInputType ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+			if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+				panelPointerX = changed.Position.X
+				panelPointerY = changed.Position.Y
+				panelPointerDirty = true
+			else
+				stopPanelDrag()
+			end
+		end)
+		panelEndConn = UserInputService.InputEnded:Connect(function(ended)
+			if ended.UserInputType == Enum.UserInputType.MouseButton1 then
+				panelPointerX = ended.Position.X
+				panelPointerY = ended.Position.Y
+				panelPointerDirty = true
+				flushPanelDrag()
+				stopPanelDrag()
+			end
+		end)
+	else
+		panelMoveConn = UserInputService.InputChanged:Connect(function(changed)
+			if changed.UserInputType == Enum.UserInputType.Touch then
+				panelPointerX = changed.Position.X
+				panelPointerY = changed.Position.Y
+				panelPointerDirty = true
+			end
+		end)
+		panelEndConn = UserInputService.InputEnded:Connect(function(ended)
+			if ended.UserInputType == Enum.UserInputType.Touch then
+				panelPointerX = ended.Position.X
+				panelPointerY = ended.Position.Y
+				panelPointerDirty = true
+				flushPanelDrag()
+				stopPanelDrag()
+			end
+		end)
+	end
+end)
+
+-- Изменение размера панели за ручку в правом нижнем углу (не закрывает меню)
+resizeHandle.InputBegan:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	if not isOpen or panelResizing then
+		return
+	end
+
+	cancelBackdropPress()
+	stopPanelDrag()
+	for _, stopDrag in ipairs(sliderDragStoppers) do
+		stopDrag()
+	end
+
+	panelResizing = true
+	panelResizeStarted = false
+	panelResizeStart = Vector2.new(input.Position.X, input.Position.Y)
+	panelResizePointerX = input.Position.X
+	panelResizePointerY = input.Position.Y
+	panelResizePointerDirty = false
+
+	cancelTween(panelRoot, "Position")
+	cancelTween(panelScale, "Scale")
+	baseScale = getBaseScale()
+	userScale = clampUserScale(userScale)
+	panelCenter = clampPanelCenter(panelCenter)
+
+	local startScale = getTargetScale()
+	panelRoot.Position = UDim2.fromOffset(panelCenter.X, panelCenter.Y)
+	panelScale.Scale = startScale
+	panelResizeStartScale = startScale
+	panelResizeStartW = PANEL_W * startScale
+	panelResizeStartH = PANEL_H * startScale
+	panelResizeDenom = panelResizeStartW * panelResizeStartW + panelResizeStartH * panelResizeStartH
+	panelResizeTopLeft = Vector2.new(
+		panelCenter.X - panelResizeStartW * 0.5,
+		panelCenter.Y - panelResizeStartH * 0.5
+	)
+
+	panelResizeRenderConn = RunService.RenderStepped:Connect(flushPanelResize)
+
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		panelResizeMoveConn = UserInputService.InputChanged:Connect(function(changed)
+			if changed.UserInputType ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+			if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+				panelResizePointerX = changed.Position.X
+				panelResizePointerY = changed.Position.Y
+				panelResizePointerDirty = true
+			else
+				stopPanelResize()
+			end
+		end)
+		panelResizeEndConn = UserInputService.InputEnded:Connect(function(ended)
+			if ended.UserInputType == Enum.UserInputType.MouseButton1 then
+				panelResizePointerX = ended.Position.X
+				panelResizePointerY = ended.Position.Y
+				panelResizePointerDirty = true
+				flushPanelResize()
+				stopPanelResize()
+			end
+		end)
+	else
+		panelResizeMoveConn = UserInputService.InputChanged:Connect(function(changed)
+			if changed.UserInputType == Enum.UserInputType.Touch then
+				panelResizePointerX = changed.Position.X
+				panelResizePointerY = changed.Position.Y
+				panelResizePointerDirty = true
+			end
+		end)
+		panelResizeEndConn = UserInputService.InputEnded:Connect(function(ended)
+			if ended.UserInputType == Enum.UserInputType.Touch then
+				panelResizePointerX = ended.Position.X
+				panelResizePointerY = ended.Position.Y
+				panelResizePointerDirty = true
+				flushPanelResize()
+				stopPanelResize()
+			end
+		end)
+	end
+end)
+
+-- Плавающая кнопка «Меню»
+-- ПК: клик — открыть меню, перетаскивание мышью — сдвинуть кнопку.
+-- Телефон/планшет: тап — открыть меню, удержание (~0.45 с) — включить перетаскивание.
+local function onOpenPointerChanged(changed)
+	if not openPressed then
+		return
+	end
+
+	if openPressInputType == Enum.UserInputType.MouseButton1 then
+		if changed.UserInputType ~= Enum.UserInputType.MouseMovement then
+			return
+		end
+		if not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+			resetOpenPress(true)
+			return
+		end
+
+		local px = changed.Position.X
+		local py = changed.Position.Y
+		if not openDragging then
+			local dx = px - openDragStart.X
+			local dy = py - openDragStart.Y
+			if dx * dx + dy * dy < OPEN_MOUSE_DRAG_SLOP_SQ then
+				return
+			end
+			openDragging = true
+			openDragReady = true
+			openMoved = true
+			cancelTween(openScale, "Scale")
+			cancelTween(openGlow, "BackgroundTransparency")
+			setProp(openScale, "Scale", 1.06)
+			tweenProp(openGlow, "BackgroundTransparency", 0.6, 0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		end
+		openPointerX = px
+		openPointerY = py
+		openPointerDirty = true
+	elseif openPressInputType == Enum.UserInputType.Touch and changed.UserInputType == Enum.UserInputType.Touch then
+		local px = changed.Position.X
+		local py = changed.Position.Y
+		if not openDragReady then
+			local dx = px - openDragStart.X
+			local dy = py - openDragStart.Y
+			if dx * dx + dy * dy > OPEN_TOUCH_CANCEL_SLOP_SQ then
+				-- Слишком рано повели палец: это не тап и ещё не удержание
+				resetOpenPress(true)
+			end
+			return
+		end
+		openPointerX = px
+		openPointerY = py
+		openPointerDirty = true
+	end
+end
+
+local function onOpenPointerEnded(ended)
+	if not openPressed then
+		return
+	end
+
+	if openPressInputType == Enum.UserInputType.MouseButton1 then
+		if ended.UserInputType ~= Enum.UserInputType.MouseButton1 then
+			return
+		end
+		local wasDragging = openDragging
+		if wasDragging then
+			openPointerX = ended.Position.X
+			openPointerY = ended.Position.Y
+			openPointerDirty = true
+			flushOpenDrag()
+		end
+		resetOpenPress(wasDragging)
+		if not wasDragging and openRoot.Visible and not isOpen then
+			openMenu()
+		end
+	elseif openPressInputType == Enum.UserInputType.Touch then
+		if ended.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		local wasDragging = openDragging or openDragReady
+		if openDragging then
+			flushOpenDrag()
+		end
+		local isTap = not wasDragging
+		resetOpenPress(wasDragging)
+		if isTap and openRoot.Visible and not isOpen then
+			openMenu()
+		end
+	end
+end
+
+openButton.InputBegan:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	if not openRoot.Visible or isOpen or openPressed then
+		return
+	end
+
+	cancelTween(openScale, "Scale")
+	cancelTween(openGlow, "BackgroundTransparency")
+	cancelTween(openHoldFill, "Size")
+	openPressed = true
+	openPressInputType = input.UserInputType
+	openDragReady = false
+	openDragging = false
+	openDragStart = Vector2.new(input.Position.X, input.Position.Y)
+	openDragStartPos = openPos
+	openPointerX = input.Position.X
+	openPointerY = input.Position.Y
+	openPointerDirty = false
+	openPressToken += 1
+	local token = openPressToken
+
+	-- Слушатели живут только пока кнопка зажата (не грузят InputChanged/InputEnded постоянно).
+	openRenderConn = RunService.RenderStepped:Connect(flushOpenDrag)
+	openMoveConn = UserInputService.InputChanged:Connect(onOpenPointerChanged)
+	openEndConn = UserInputService.InputEnded:Connect(onOpenPointerEnded)
+
+	if input.UserInputType == Enum.UserInputType.Touch then
+		openScale.Scale = 0.96
+		showOpenHoldProgress()
+		task.delay(OPEN_HOLD_TIME, function()
+			if token ~= openPressToken or not openPressed or isOpen or not openRoot.Visible then
+				return
+			end
+			-- Палец удержан достаточно долго — включаем режим перетаскивания
+			openDragReady = true
+			openDragging = true
+			openMoved = true
+			hideOpenHoldProgress()
+			cancelTween(openScale, "Scale")
+			cancelTween(openGlow, "BackgroundTransparency")
+			tweenProp(openScale, "Scale", 1.08, 0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			tweenProp(openGlow, "BackgroundTransparency", 0.52, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		end)
+	else
+		openScale.Scale = 0.98
+	end
+end)
+
+closeButton.MouseEnter:Connect(function()
+	tweenProp(closeButton, "BackgroundTransparency", 0.86, 0.15)
+end)
+closeButton.MouseLeave:Connect(function()
+	tweenProp(closeButton, "BackgroundTransparency", 0.94, 0.2)
+end)
+
+openButton.MouseEnter:Connect(function()
+	if not openRoot.Visible or isOpen or openPressed or openDragging then
+		return
+	end
+	tweenProp(openScale, "Scale", 1.04, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	tweenProp(openGlow, "BackgroundTransparency", 0.72, 0.16)
+end)
+openButton.MouseLeave:Connect(function()
+	if not openRoot.Visible or isOpen or openPressed or openDragging then
+		return
+	end
+	tweenProp(openScale, "Scale", 1, 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	tweenProp(openGlow, "BackgroundTransparency", 0.82, 0.2)
+end)
+
+local function bindTab(tabName, tabButton)
+	tabButton.MouseEnter:Connect(function()
+		if activeTab ~= tabName then
+			tweenProp(tabButton, "TextColor3", COLORS.tabHover, 0.16)
+		end
+	end)
+	tabButton.MouseLeave:Connect(function()
+		if activeTab ~= tabName then
+			tweenProp(tabButton, "TextColor3", COLORS.tabIdle, 0.18)
+		end
+	end)
+	tabButton.Activated:Connect(function()
+		switchTab(tabName, false)
+	end)
+end
+
+for tabName, tabButton in pairs(tabs) do
+	bindTab(tabName, tabButton)
+end
+
+local function bindLangButton(code, button)
+	button.MouseEnter:Connect(function()
+		if settings.language ~= code then
+			tweenProp(button, "TextColor3", COLORS.tabHover, 0.16)
+		end
+	end)
+	button.MouseLeave:Connect(function()
+		if settings.language ~= code then
+			tweenProp(button, "TextColor3", COLORS.tabIdle, 0.18)
+		end
+	end)
+	button.Activated:Connect(function()
+		if settings.language == code then
+			return
+		end
+		setLanguage(code, true)
+		scheduleSave()
+	end)
+end
+
+for code, button in pairs(langButtons) do
+	bindLangButton(code, button)
+end
+
+local function bindSwatch(swatch)
+	local button = swatch.button
+	local fill = swatch.fill
+
+	button.MouseEnter:Connect(function()
+		local hoverSize = if swatch.selected then UDim2.fromOffset(22, 22) else UDim2.fromOffset(27, 27)
+		tweenProp(fill, "Size", hoverSize, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	end)
+	button.MouseLeave:Connect(function()
+		local restSize = if swatch.selected then UDim2.fromOffset(20, 20) else UDim2.fromOffset(24, 24)
+		tweenProp(fill, "Size", restSize, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	end)
+	button.Activated:Connect(function()
+		local presetColor = swatch.color
+		local h, s, v = Shared.rgbToHsv(presetColor.R, presetColor.G, presetColor.B)
+		hsv.h, hsv.s, hsv.v = h, s, v
+		applyColor(presetColor, true)
+		scheduleSave()
+	end)
+end
+
+for _, swatch in ipairs(swatches) do
+	bindSwatch(swatch)
+end
+
+local function sliderValueFromX(slider, xPos)
+	-- Считаем по фактической дорожке: так значение точное при любом масштабе экрана
+	local absX = slider.rail.AbsolutePosition.X
+	local absWidth = math.max(slider.rail.AbsoluteSize.X, 1)
+	return math.clamp((xPos - absX) / absWidth, 0, 1)
+end
+
+local function bindSlider(sliderKey, slider)
+	local moveConn = nil
+	local endConn = nil
+	local renderConn = nil
+	local dragType = nil
+	local pendingX = 0
+	local pendingDirty = false
+	local sliderChanged = false
+
+	local function applyFromX(xPos)
+		local normalized = sliderValueFromX(slider, xPos)
+		if normalized == hsv[sliderKey] then
+			return
+		end
+		hsv[sliderKey] = normalized
+		sliderChanged = true
+		local color = Shared.hsvToColor3(hsv.h, hsv.s, hsv.v)
+		applyColor(color, false, sliderKey)
+	end
+
+	local function flushPending()
+		if not pendingDirty or not slider.dragging then
+			return
+		end
+		pendingDirty = false
+		applyFromX(pendingX)
+	end
+
+	local function stopDrag()
+		if not slider.dragging then
+			return
+		end
+		flushPending()
+		slider.dragging = false
+		dragType = nil
+		pendingDirty = false
+		if moveConn then
+			moveConn:Disconnect()
+			moveConn = nil
+		end
+		if endConn then
+			endConn:Disconnect()
+			endConn = nil
+		end
+		if renderConn then
+			renderConn:Disconnect()
+			renderConn = nil
+		end
+		tweenProp(slider.handleScale, "Scale", 1, 0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		-- Сохранение запускаем один раз после отпускания, а не на каждое движение.
+		if sliderChanged then
+			sliderChanged = false
+			scheduleSave()
+		end
+	end
+
+	slider.hit.InputBegan:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		if slider.dragging or not isOpen then
+			return
+		end
+
+		slider.dragging = true
+		dragType = input.UserInputType
+		sliderChanged = false
+		pendingDirty = false
+		tweenProp(slider.handleScale, "Scale", 1.28, 0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		applyFromX(input.Position.X)
+
+		renderConn = RunService.RenderStepped:Connect(flushPending)
+		if dragType == Enum.UserInputType.MouseButton1 then
+			moveConn = UserInputService.InputChanged:Connect(function(changed)
+				if changed.UserInputType ~= Enum.UserInputType.MouseMovement then
+					return
+				end
+				if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+					pendingX = changed.Position.X
+					pendingDirty = true
+				else
+					stopDrag()
+				end
+			end)
+			endConn = UserInputService.InputEnded:Connect(function(ended)
+				if ended.UserInputType == Enum.UserInputType.MouseButton1 then
+					pendingDirty = false
+					applyFromX(ended.Position.X)
+					stopDrag()
+				end
+			end)
+		else
+			moveConn = UserInputService.InputChanged:Connect(function(changed)
+				if dragType == Enum.UserInputType.Touch and changed.UserInputType == Enum.UserInputType.Touch then
+					pendingX = changed.Position.X
+					pendingDirty = true
+				end
+			end)
+			endConn = UserInputService.InputEnded:Connect(function(ended)
+				if dragType == Enum.UserInputType.Touch and ended.UserInputType == Enum.UserInputType.Touch then
+					stopDrag()
+				end
+			end)
+		end
+	end)
+
+	slider.hit.MouseEnter:Connect(function()
+		if not slider.dragging then
+			tweenProp(slider.handleScale, "Scale", 1.12, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		end
+	end)
+	slider.hit.MouseLeave:Connect(function()
+		if not slider.dragging then
+			tweenProp(slider.handleScale, "Scale", 1, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		end
+	end)
+
+	table.insert(sliderDragStoppers, stopDrag)
+end
+
+for key, slider in pairs(sliders) do
+	bindSlider(key, slider)
+end
+
+-- ============================================================
+-- 9. Начальное состояние и очистка
+-- ============================================================
+
+screenGui.Parent = playerGui
+
+applyTheme(currentAccent, false)
+applyLanguage()
+refreshSwatches()
+updateSliderVisuals(false)
+switchTab("home", true)
+
+local initialStatus = "sessionOnly"
+if saveRemote and fetchOk and storageAvailable then
+	initialStatus = "saved"
+end
+setSaveStatus(initialStatus)
+
+-- Первая подсказка появится в случайный момент через 1–7 часов,
+-- затем пауза снова выбирается случайно в этом диапазоне.
+scheduleHint()
+
+screenGui.Destroying:Connect(function()
+	stopPanelResize()
+	hintDestroyed = true
+	hintToken += 1
+	hintVisible = false
+end)
+
+-- ============================================================
+-- 10. Перенесённые вкладки: Главная, Pulse FARM, Legit Farm, Другие скрипты, Соц сети
+-- ============================================================
+
+-- screenGui и pages создаются после моста — докладываем их в таблицу.
+Shared.MigratedBridge.screenGui = screenGui
+Shared.MigratedBridge.pages = pages
+
+local function installMigratedTabs()
+	local bridge = Shared.MigratedBridge
+	local THEME = bridge.theme
+	local accentListeners = bridge.listeners
+	local tweenFast = bridge.tweenFast
+	local tweenMed = bridge.tweenMed
+	local Players = bridge.players
+	local RunService = bridge.runService
+	local TweenService = bridge.tweenService
+	local UserInputService = bridge.userInputService
+	local player = bridge.player
+	local playerGui = bridge.playerGui
+	local VirtualUser = bridge.virtualUser
+	local screenGui = bridge.screenGui
+	local pages = bridge.pages
+	local gui = screenGui
 
 local function createToggle(page, text, default, callback)
 	local row = Instance.new("Frame")
@@ -478,127 +3892,278 @@ local function createToggleButton(page, text, default, callback)
 	return button
 end
 
-local draggingWindow = false
-local dragStart
-local startPosition
+-- Обычная кнопка действия (не переключатель): используется для запуска скриптов.
+local function createActionButton(page, text, callback)
+	local button = Instance.new("TextButton")
+	button.Size = UDim2.new(1, 0, 0, 44)
+	button.BackgroundColor3 = THEME.surface
+	button.AutoButtonColor = false
+	button.Font = Enum.Font.GothamBold
+	button.TextSize = 14
+	button.Text = text
+	button.TextColor3 = THEME.accent
+	button.Parent = page
+	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
 
-header.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch then
-		draggingWindow = true
-		dragStart = input.Position
-		startPosition = root.Position
-	end
-end)
-UserInputService.InputChanged:Connect(function(input)
-	if draggingWindow
-		and (input.UserInputType == Enum.UserInputType.MouseMovement
-			or input.UserInputType == Enum.UserInputType.Touch) then
-		local delta = input.Position - dragStart
-		root.Position = UDim2.new(
-			startPosition.X.Scale,
-			startPosition.X.Offset + delta.X,
-			startPosition.Y.Scale,
-			startPosition.Y.Offset + delta.Y
-		)
-		shadow.Position = root.Position
-	end
-end)
-UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1
-		or input.UserInputType == Enum.UserInputType.Touch then
-		draggingWindow = false
-	end
-end)
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = THEME.accent
+	stroke.Thickness = 1
+	stroke.Transparency = 0.6
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = button
 
-local isOpen = true
-local mobileButton
-
-local function setOpen(state)
-	if isOpen == state then
-		return
-	end
-	isOpen = state
-	if state then
-		root.Visible = true
-		shadow.Visible = true
-		if mobileButton then
-			mobileButton.Visible = false
+	button.MouseEnter:Connect(function()
+		TweenService:Create(button, tweenFast, { BackgroundColor3 = THEME.surfaceSoft }):Play()
+	end)
+	button.MouseLeave:Connect(function()
+		TweenService:Create(button, tweenFast, { BackgroundColor3 = THEME.surface }):Play()
+	end)
+	button.Activated:Connect(function()
+		if type(callback) == "function" then
+			callback()
 		end
-		root.Size = UDim2.fromOffset(menuWidth - 28, menuHeight - 18)
-		shadow.Size = UDim2.fromOffset(menuWidth + 20, menuHeight + 22)
-		shadow.BackgroundTransparency = 1
-		TweenService:Create(root, tweenMed, {
-			Size = UDim2.fromOffset(menuWidth, menuHeight),
-		}):Play()
-		TweenService:Create(shadow, tweenMed, { BackgroundTransparency = 0.65 }):Play()
-	else
-		local tween = TweenService:Create(root, tweenMed, {
-			Size = UDim2.fromOffset(menuWidth - 28, menuHeight - 18),
-		})
-		tween:Play()
-		TweenService:Create(shadow, tweenMed, { BackgroundTransparency = 1 }):Play()
-		tween.Completed:Connect(function()
-			if not isOpen then
-				root.Visible = false
-				shadow.Visible = false
-				if mobileButton then
-					mobileButton.Visible = isMobile
-				end
-			end
+	end)
+
+	table.insert(accentListeners, function()
+		stroke.Color = THEME.accent
+		button.TextColor3 = THEME.accent
+	end)
+
+	return button
+end
+
+	-- Страницы источника — прокручиваемые списки; создаём такие же внутри страниц MiniMenu.
+	local function makeMigratedHost(page)
+		local host = Instance.new("ScrollingFrame")
+		host.Name = "Content"
+		host.Size = UDim2.fromScale(1, 1)
+		host.BackgroundTransparency = 1
+		host.BorderSizePixel = 0
+		host.Active = false -- не перехватывает ПКМ: камера вращается над списком
+		host.ScrollBarThickness = 4
+		host.ScrollBarImageColor3 = THEME.stroke
+		host.ScrollBarImageTransparency = 0.3
+		host.ScrollingDirection = Enum.ScrollingDirection.Y
+		host.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		host.CanvasSize = UDim2.new(0, 0, 0, 0)
+		host.Parent = page
+
+		local pagePadding = Instance.new("UIPadding")
+		pagePadding.PaddingRight = UDim.new(0, 8)
+		pagePadding.Parent = host
+
+		local layout = Instance.new("UIListLayout")
+		layout.Padding = UDim.new(0, 8)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.Parent = host
+		return host
+	end
+
+	local mainPage = makeMigratedHost(pages.home)
+	local pulseFarmPage = makeMigratedHost(pages.pulse)
+	local legitPage = makeMigratedHost(pages.legit)
+	local otherPage = makeMigratedHost(pages.other)
+	local socialPage = makeMigratedHost(pages.social)
+
+-- ============================ Другие скрипты: Anti AFK ============================
+-- Вкладка « Другие скрипты»: одна кнопка «Anti AFK» открывает встроенное окно
+-- (переименованный Rice Anti-Afk без строки автора).
+local antiAfkGui
+local antiAfkIdledConnection
+local antiAfkIdledOwner
+
+local function antiAfkDisconnect()
+	if antiAfkIdledConnection then
+		antiAfkIdledConnection:Disconnect()
+		antiAfkIdledConnection = nil
+	end
+	antiAfkIdledOwner = nil
+end
+
+local function antiAfkDestroyWindows()
+	antiAfkDisconnect()
+	local old = antiAfkGui
+	antiAfkGui = nil
+	if old then
+		pcall(function()
+			old:Destroy()
 		end)
+	end
+
+	-- Убираем и окна, оставшиеся от прошлых запусков/старого скрипта.
+	local parents = { playerGui }
+	local coreOk, coreGui = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if coreOk and coreGui then
+		table.insert(parents, 1, coreGui)
+	end
+	for _, parent in ipairs(parents) do
+		for _, name in ipairs({ "Rice", "AntiAFK" }) do
+			local child = parent:FindFirstChild(name)
+			while child do
+				pcall(function()
+					child:Destroy()
+				end)
+				child = parent:FindFirstChild(name)
+			end
+		end
 	end
 end
 
-closeButton.Activated:Connect(function()
-	setOpen(false)
-end)
-
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if input.KeyCode == Enum.KeyCode.LeftControl then
-		-- Работает даже если игра сама обрабатывает Ctrl (например, присесть),
-		-- но не мешает вводу текста.
-		if not UserInputService:GetFocusedTextBox() then
-			setOpen(not isOpen)
+local function antiAfkPulse()
+	-- Один импульс VirtualUser в ответ на Idled (без устаревшего ожидания).
+	local virtualUser = VirtualUser
+	if not virtualUser then
+		local ok, service = pcall(function()
+			return game:GetService("VirtualUser")
+		end)
+		if ok then
+			virtualUser = service
 		end
+	end
+	if not virtualUser then
 		return
 	end
-	if gameProcessed then
-		return
-	end
-end)
 
--- Кнопка для телефона: открывает меню, когда оно закрыто.
-if isMobile then
-	-- На телефоне меню стартует закрытым, чтобы не закрывать весь экран.
-	isOpen = false
-	root.Visible = false
-	shadow.Visible = false
-
-	mobileButton = Instance.new("TextButton")
-	mobileButton.Name = "MenuButton"
-	mobileButton.AnchorPoint = Vector2.new(0, 0)
-	mobileButton.Position = UDim2.new(0, 14, 0, 60)
-	mobileButton.Size = UDim2.fromOffset(72, 44)
-	mobileButton.BackgroundColor3 = THEME.accent
-	mobileButton.BackgroundTransparency = 0.1
-	mobileButton.AutoButtonColor = false
-	mobileButton.Font = Enum.Font.GothamBold
-	mobileButton.Text = "МЕНЮ"
-	mobileButton.TextSize = 13
-	mobileButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-	mobileButton.Visible = true
-	mobileButton.Parent = gui
-	Instance.new("UICorner", mobileButton).CornerRadius = UDim.new(0, 12)
-	Instance.new("UIStroke", mobileButton).Color = THEME.stroke
-	mobileButton.Activated:Connect(function()
-		setOpen(true)
+	local camera = workspace.CurrentCamera
+	local cameraFrame = (camera and camera.CFrame) or CFrame.new()
+	pcall(function()
+		virtualUser:Button2Down(Vector2.new(0, 0), cameraFrame)
+	end)
+	task.wait(1)
+	pcall(function()
+		virtualUser:Button2Up(Vector2.new(0, 0), cameraFrame)
 	end)
 end
 
-local mainPage = createTab("Главная")
-local pulseFarmPage = createTab("Pulse FARM")
-local legitPage = createTab("Legit Farm")
+local function launchAntiAfk()
+	-- Повторный запуск не плодит окна и подключения: старые удаляем/отключаем.
+	antiAfkDestroyWindows()
+
+	local rice = Instance.new("ScreenGui")
+	rice.Name = "AntiAFK"
+	rice.ResetOnSpawn = false
+	rice.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+	-- В CoreGui может не быть доступа (или он запрещён) — тогда кладём в PlayerGui.
+	local guiParent = playerGui
+	local coreOk, coreGui = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if coreOk and coreGui then
+		guiParent = coreGui
+	end
+	local parentOk = pcall(function()
+		rice.Parent = guiParent
+	end)
+	if not parentOk or not rice.Parent then
+		pcall(function()
+			rice.Parent = playerGui
+		end)
+	end
+	if not rice.Parent then
+		return nil
+	end
+	antiAfkGui = rice
+
+	local main = Instance.new("Frame")
+	main.Name = "Main"
+	main.Parent = rice
+	main.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+	main.BorderSizePixel = 0
+	main.Position = UDim2.new(0.321207851, 0, 0.409807354, 0)
+	main.Size = UDim2.new(0, 295, 0, 116)
+	main.Visible = false
+	main.Active = true
+	main.Draggable = true
+
+	local title = Instance.new("TextLabel")
+	title.Name = "Title"
+	title.Parent = main
+	title.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+	title.BorderSizePixel = 0
+	title.Size = UDim2.new(0, 295, 0, 16)
+	title.Font = Enum.Font.GothamBold
+	title.Text = "Anti AFK"
+	title.TextColor3 = Color3.fromRGB(255, 255, 255)
+	title.TextScaled = true
+	title.TextSize = 12
+	title.TextWrapped = true
+
+	-- Строка автора (TextLabel) намеренно не создаётся: окно без подписи.
+
+	local activate = Instance.new("TextButton")
+	activate.Name = "Activate"
+	activate.Parent = main
+	activate.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+	activate.BorderColor3 = Color3.fromRGB(27, 42, 53)
+	activate.BorderSizePixel = 0
+	activate.Position = UDim2.new(0.0330629945, 0, 0.243326917, 0)
+	activate.Size = UDim2.new(0, 274, 0, 59)
+	activate.Font = Enum.Font.GothamBold
+	activate.Text = "Activate"
+	activate.TextColor3 = Color3.fromRGB(0, 255, 127)
+	activate.TextSize = 43
+	activate.TextStrokeColor3 = Color3.fromRGB(102, 255, 115)
+	activate.TextStrokeTransparency = 0 -- обводка текста должна быть видимой
+
+	local activateCorner = Instance.new("UICorner")
+	activateCorner.Parent = activate
+
+	activate.MouseButton1Down:Connect(function()
+		if not rice.Parent then
+			return
+		end
+		-- Переподключаем ровно один обработчик Idled: повторные нажатия
+		-- не создают дублирующихся подключений VirtualUser.
+		antiAfkDisconnect()
+		antiAfkIdledOwner = rice
+		antiAfkIdledConnection = player.Idled:Connect(function()
+			antiAfkPulse()
+		end)
+	end)
+
+	local openClose = Instance.new("TextButton")
+	openClose.Name = "Open/Close"
+	openClose.Parent = rice
+	openClose.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+	openClose.Position = UDim2.new(0.353924811, 0, 0.921739101, 0)
+	openClose.Size = UDim2.new(0, 247, 0, 35)
+	openClose.Font = Enum.Font.GothamBold
+	openClose.Text = "Open/Close"
+	openClose.TextColor3 = Color3.fromRGB(255, 255, 255)
+	openClose.TextSize = 14
+
+	local openCloseCorner = Instance.new("UICorner")
+	openCloseCorner.Parent = openClose
+
+	openClose.MouseButton1Click:Connect(function()
+		if main and main.Parent then
+			main.Visible = not main.Visible
+		end
+	end)
+
+	-- При уничтожении окна отключаем его обработчик Idled и чистим ссылки.
+	rice.Destroying:Connect(function()
+		if antiAfkIdledOwner == rice then
+			antiAfkDisconnect()
+		end
+		if antiAfkGui == rice then
+			antiAfkGui = nil
+		end
+	end)
+
+	return rice
+end
+
+local antiAfkLaunchButton = createActionButton(otherPage, "Anti AFK", launchAntiAfk)
+antiAfkLaunchButton.Name = "AntiAFKButton"
+
+-- При уничтожении меню закрываем и окно Anti AFK вместе с его подключением Idled.
+screenGui.Destroying:Connect(function()
+	antiAfkDestroyWindows()
+end)
 
 local FARM_SPEED = 20
 local FARM_MIN_SPEED = 8
@@ -627,14 +4192,12 @@ local FARM_ROLE_WORDS = {
 	},
 }
 
+-- Autofarm на вкладке «Главная»: только монеты — слова в имени части или её
+-- родителя (без учёта регистра). Конфеты и сладости сюда не входят.
 local FARM_WORDS = {
 	"coin",
-	"candy",
-	"candies",
-	"sweet",
 	"moneda",
 	"монет",
-	"конфет",
 }
 
 local FARM_IGNORED = { "gui", "display", "shop", "label", "button", "icon", "text", "sign" }
@@ -644,9 +4207,8 @@ local farmStepConnection
 local farmAddedConnection
 local farmRemovedConnection
 local farmCharacterConnection
-local farmAlign
-local farmOrientation
-local farmAttachment
+local farmFlightActive = false
+local farmFlightCharacter
 local farmCollisions = {}
 local farmCharacterParts = {}
 local farmRecords = {}
@@ -655,7 +4217,7 @@ local farmNextSweepAt = 0
 local farmTarget
 local farmNextSelectAt = 0
 local farmLastCharacter
-local farmAutoReset = false -- авторесет перенесён в Legit Farm
+local farmAutoReset = true -- полный мешок: ресет и фарм монет дальше
 local farmRole = "unknown"
 local farmRoleAt = 0
 local farmPendingTouches = {}
@@ -681,6 +4243,8 @@ local farmCapStuck = 0
 local farmWatchAt = 0
 local farmWatchLast
 local farmStatGainAt = {}
+local farmStatusLabel
+local farmStatusAt = 0
 
 -- string.lower в Roblox не трогает кириллицу, поэтому опускаем регистр сами.
 local function farmLower(text)
@@ -1818,6 +5382,9 @@ end
 installLegitFarm(legitPage)
 
 local function farmAddRecord(part)
+	if not part or not part:IsA("BasePart") or not part.Parent then
+		return nil
+	end
 	local now = os.clock()
 	local collectedUntil = farmCollected[part]
 	if collectedUntil then
@@ -1849,7 +5416,7 @@ local function farmAddRecord(part)
 end
 
 local function farmDropRecord(part)
-	if not farmRecords[part] then
+	if not part or not farmRecords[part] then
 		return
 	end
 	farmRecords[part] = nil
@@ -1865,16 +5432,18 @@ local function farmNewScanner()
 	return coroutine.create(function()
 		while #stack > 0 do
 			local node = table.remove(stack)
-			local children = node:GetChildren()
-			if node ~= workspace.CurrentCamera and node ~= workspace.Terrain then
-				local record = farmRecords[node]
-				if record then
-					record.pos = node.Position
-				elseif farmMatches(node) then
-					farmAddRecord(node)
-				end
-				for index = #children, 1, -1 do
-					stack[#stack + 1] = children[index]
+			if node and node.Parent then
+				local children = node:GetChildren()
+				if node ~= workspace.CurrentCamera and node ~= workspace.Terrain then
+					local record = farmRecords[node]
+					if record then
+						record.pos = node.Position
+					elseif farmMatches(node) then
+						farmAddRecord(node)
+					end
+					for index = #children, 1, -1 do
+						stack[#stack + 1] = children[index]
+					end
 				end
 			end
 			processed = processed + 1
@@ -1885,15 +5454,28 @@ local function farmNewScanner()
 	end)
 end
 
+local function farmIsPending(part)
+	for index = 1, #farmPendingTouches do
+		if farmPendingTouches[index].part == part then
+			return true
+		end
+	end
+	return false
+end
+
 local function farmFindTarget(position)
 	local now = os.clock()
 	local bestRecord
 	local bestDistance = math.huge
 
 	for part, record in pairs(farmRecords) do
-		if not part.Parent then
-			farmRecords[part] = nil
-		elseif record.readyAt <= now then
+		if not part or not part.Parent or not part:IsA("BasePart") then
+			if part then
+				farmRecords[part] = nil
+			end
+		elseif record.readyAt <= now
+			and not farmIsPending(part)
+			and not (farmCollected[part] and farmCollected[part] > now) then
 			local partPos = part.Position
 			local delta = partPos - position
 			local distance = delta.Magnitude
@@ -1908,7 +5490,7 @@ local function farmFindTarget(position)
 					bestDistance = distance
 				else
 					-- Мусор (декорации, невидимые части) убираем сразу,
-					-- иначе поиск следующей конфеты застревал надолго.
+					-- иначе поиск следующей монеты застревал надолго.
 					farmRecords[part] = nil
 				end
 			end
@@ -1936,6 +5518,9 @@ local function farmTrackCharacter(character)
 	end
 
 	farmCharacterParts = {}
+	if not character then
+		return
+	end
 
 	for _, part in ipairs(character:GetDescendants()) do
 		if part:IsA("BasePart") then
@@ -1956,57 +5541,49 @@ local function farmTrackCharacter(character)
 	end)
 end
 
-local function farmClearAlign()
-	if farmAlign then
-		farmAlign:Destroy()
-		farmAlign = nil
-	end
-	if farmOrientation then
-		farmOrientation:Destroy()
-		farmOrientation = nil
-	end
-	if farmAttachment then
-		farmAttachment:Destroy()
-		farmAttachment = nil
-	end
-end
-
 local function farmRestoreCollisions()
-	for part, canCollide in pairs(farmCollisions) do
-		if part.Parent then
-			part.CanCollide = canCollide
-		else
-			farmCollisions[part] = nil
+	local old = farmCollisions
+	farmCollisions = {}
+	for part, canCollide in pairs(old) do
+		if part and part.Parent then
+			pcall(function()
+				part.CanCollide = canCollide
+			end)
 		end
 	end
 end
 
-local function farmEnsureAlign(hrp)
-	if farmAlign and farmAlign.Parent == hrp
-		and farmOrientation and farmOrientation.Parent == hrp then
-		return
+-- Завершаем полёт: возвращаем персонажу обычную физику и обнуляем скорости.
+-- Полёт идёт напрямую через CFrame, без физических constraint'ов.
+local function farmStopFlight(targetCharacter)
+	farmFlightActive = false
+	farmFlightCharacter = nil
+	farmRestoreCollisions()
+	local character = targetCharacter or player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	if hrp and hrp:IsA("BasePart") then
+		pcall(function()
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		end)
 	end
-	farmClearAlign()
+	if humanoid then
+		pcall(function()
+			humanoid.PlatformStand = false
+			humanoid.AutoRotate = true
+		end)
+	end
+end
 
-	farmAttachment = Instance.new("Attachment")
-	farmAttachment.Parent = hrp
-
-	farmAlign = Instance.new("AlignPosition")
-	farmAlign.Mode = Enum.PositionAlignmentMode.OneAttachment
-	farmAlign.Attachment0 = farmAttachment
-	farmAlign.MaxForce = 1e6
-	farmAlign.Responsiveness = 200
-	farmAlign.MaxVelocity = FARM_SPEED
-	farmAlign.Position = hrp.Position
-	farmAlign.Parent = hrp
-
-	farmOrientation = Instance.new("AlignOrientation")
-	farmOrientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
-	farmOrientation.Attachment0 = farmAttachment
-	farmOrientation.MaxTorque = 1e6
-	farmOrientation.Responsiveness = 60
-	farmOrientation.CFrame = hrp.CFrame
-	farmOrientation.Parent = hrp
+-- Готовит персонажа к CFrame-полёту (без физических constraint'ов).
+local function farmEnsureAlign(hrp)
+	if not hrp or not hrp:IsA("BasePart") or not hrp.Parent then
+		return false
+	end
+	farmFlightActive = true
+	farmFlightCharacter = hrp.Parent
+	return true
 end
 
 -- Поза «лежа на спине»: заваливаем персонажа назад, лицом вверх.
@@ -2014,12 +5591,108 @@ local function farmLieFrame(position)
 	return CFrame.new(position) * CFrame.Angles(math.rad(FARM_LIE_ANGLE), 0, 0)
 end
 
+-- Пол под точкой: один луч вниз, части персонажа исключены, неколлидирующие
+-- монеты и декор пропускаются. nil — под точкой пола нет.
+local function farmFloorY(character, position)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = character and { character } or {}
+	params.RespectCanCollide = true
+	-- Старт чуть выше корня, а не над крышей: иначе луч цепляет потолок.
+	local hit = workspace:Raycast(position + Vector3.new(0, 1, 0), Vector3.new(0, -120, 0), params)
+	return hit and hit.Position.Y or nil
+end
+
+-- Держит корень над полом: в стойке — по высоте ног, лёжа — по толщине корпуса.
+-- snap = true ставит персонажа на пол принудительно (простой), иначе только
+-- не даёт опуститься ниже допустимого уровня.
+local function farmGroundPosition(character, humanoid, hrp, position, standing, snap)
+	local floorY = farmFloorY(character, position)
+	if not floorY then
+		return position
+	end
+
+	local clearance
+	if standing then
+		local hip = humanoid and humanoid.HipHeight or 0
+		if hip <= 0 then
+			hip = hrp.Size.Y
+		end
+		clearance = hip + hrp.Size.Y * 0.5
+	else
+		clearance = math.max(hrp.Size.Z * 0.5 + 0.3, 1.2)
+	end
+
+	local minY = floorY + clearance
+	if snap or position.Y < minY then
+		return Vector3.new(position.X, minY, position.Z)
+	end
+	return position
+end
+
+-- Ищем firetouchinterest в глобальном окружении, getgenv(), _G и библиотеках исполнителей.
+local farmTouchFn
+local function farmResolveTouch()
+	if type(firetouchinterest) == "function" then
+		return firetouchinterest
+	end
+
+	local environments = {}
+	if type(getgenv) == "function" then
+		local ok, env = pcall(getgenv)
+		if ok and type(env) == "table" then
+			environments[#environments + 1] = env
+		end
+	end
+	if type(_G) == "table" then
+		environments[#environments + 1] = _G
+	end
+
+	for _, env in ipairs(environments) do
+		if type(env.firetouchinterest) == "function" then
+			return env.firetouchinterest
+		end
+	end
+
+	local direct = {
+		syn = function() return syn end,
+		fluxus = function() return fluxus end,
+		krnl = function() return krnl end,
+	}
+	for _, name in ipairs({ "syn", "fluxus", "krnl" }) do
+		local library
+		local ok, value = pcall(direct[name])
+		if ok and type(value) == "table" then
+			library = value
+		end
+		if not library then
+			for _, env in ipairs(environments) do
+				if type(env[name]) == "table" then
+					library = env[name]
+					break
+				end
+			end
+		end
+		if type(library) == "table" and type(library.firetouchinterest) == "function" then
+			return library.firetouchinterest
+		end
+	end
+
+	return nil
+end
+
 local function farmTouch(part, hrp)
-	if type(firetouchinterest) ~= "function" then
+	if not part or not part.Parent or not hrp or not hrp.Parent then
 		return false
 	end
-	pcall(firetouchinterest, hrp, part, 0)
-	pcall(firetouchinterest, hrp, part, 1)
+	if type(farmTouchFn) ~= "function" then
+		farmTouchFn = farmResolveTouch()
+	end
+	if type(farmTouchFn) ~= "function" then
+		return false
+	end
+	pcall(farmTouchFn, hrp, part, 0)
+	pcall(farmTouchFn, hrp, part, 1)
 	return true
 end
 
@@ -2085,6 +5758,7 @@ local farmFullWords = {
 	"no space",
 }
 
+-- Общий список для Legit Farm: там по-прежнему фармятся монеты, снежинки и конфеты.
 local farmBagWords = {
 	"меш",
 	"сумк",
@@ -2093,6 +5767,17 @@ local farmBagWords = {
 	"инвентар",
 	"candy",
 	"candies",
+	"coin",
+	"bag",
+	"inventory",
+}
+
+-- Autofarm на «Главной» фармит только монеты: конфетные подписи не считаем.
+local farmCoinBagWords = {
+	"меш",
+	"сумк",
+	"койн",
+	"инвентар",
 	"coin",
 	"bag",
 	"inventory",
@@ -2111,11 +5796,11 @@ local function farmTextHasAny(text, words)
 	return false
 end
 
-local function farmTextHasBag(text)
-	return farmTextHasAny(text, farmBagWords)
+local function farmTextHasBag(text, words)
+	return farmTextHasAny(text, words or farmBagWords)
 end
 
-local function farmTextHasFull(text)
+local function farmTextHasFull(text, words)
 	if type(text) ~= "string" or #text == 0 or #text > 64 then
 		return false
 	end
@@ -2131,7 +5816,7 @@ local function farmTextHasFull(text)
 
 	-- «полный»/«full» засчитываем только рядом со словом про мешок:
 	-- иначе любая надпись вида «Full» в интерфейсе даёт ложный сброс.
-	if farmTextHasBag(text)
+	if farmTextHasBag(text, words)
 		and (string.find(lowered, "полн", 1, true)
 			or string.find(lowered, "full", 1, true)) then
 		return true
@@ -2185,20 +5870,20 @@ local function farmFraction(text)
 	return tonumber(current), tonumber(maximum), false
 end
 
-local function farmHudCheckText(label, text)
+local function farmHudCheckText(label, text, bagWords)
 	if type(text) ~= "string" or #text == 0 or #text > 64 then
 		return false
 	end
 
 	-- «Мешок полон», «Bag Full», «нет места» и т.п.
-	if farmTextHasFull(text) then
+	if farmTextHasFull(text, bagWords) then
 		return true
 	end
 
 	-- «50/50», «47 / 50», «50 из 50»
 	local cur, max, slash = farmFraction(text)
 	if cur and max and max > 0 then
-		local bagFraction = (slash and max == FARM_BAG_FULL) or farmTextHasBag(text)
+		local bagFraction = (slash and max == FARM_BAG_FULL) or farmTextHasBag(text, bagWords)
 		if bagFraction then
 			local value, grew, same = farmHudTrack(label, cur)
 			if value and value >= max and grew and same then
@@ -2214,7 +5899,7 @@ local function farmHudCheckText(label, text)
 		return farmHudCounter(label, trimmed)
 	end
 
-	-- «🍬 50», «(50)» — одно число без букв
+	-- «(50)» — одно число без букв
 	local only = string.match(trimmed, "^[^%d]*(%d+)[^%d]*$")
 	if only
 		and not string.find(trimmed, "%%")
@@ -2223,8 +5908,8 @@ local function farmHudCheckText(label, text)
 		return farmHudCounter(label, only)
 	end
 
-	-- «Конфеты: 50», «Coins 50»
-	if farmTextHasBag(trimmed) then
+	-- «Монеты: 50», «Coins 50»
+	if farmTextHasBag(trimmed, bagWords) then
 		local number = string.match(trimmed, "(%d+)")
 		if number then
 			return farmHudCounter(label, number)
@@ -2275,6 +5960,7 @@ local function farmHudCollect(now)
 	return list
 end
 
+-- Полный мешок для «Главной»: только монетные подписи, без конфет.
 local function farmHudFull(now)
 	if now - farmHudAt < 0.5 then
 		return false
@@ -2288,12 +5974,12 @@ local function farmHudFull(now)
 			and label.Visible
 			and label.TextTransparency < 0.9
 			and farmHudLabelVisible(label)
-			and farmHudCheckText(label, label.Text) then
+			and farmHudCheckText(label, label.Text, farmCoinBagWords) then
 			hit = true
 			-- Явное «мешок полон / bag full / нет места» может висеть
 			-- меньше секунды. Такое сообщение засчитываем сразу,
 			-- иначе авторесет вообще не срабатывает.
-			if farmTextHasFull(label.Text) then
+			if farmTextHasFull(label.Text, farmCoinBagWords) then
 				strongHit = true
 			end
 		end
@@ -2319,8 +6005,8 @@ local function farmHudFull(now)
 end
 
 -- Legit Farm использует тот же разбор HUD, что и старый фарм, но проверяет
--- «мешок полон» непрерывно (а не один раз по защёлке). Проверка не чаще
--- двух раз в секунду: разбор всех надписей каждый кадр — лишняя нагрузка.
+-- «мешок полон» непрерывно (а не один раз по защёлке) и со словами про конфеты.
+-- Проверка не чаще двух раз в секунду: разбор всех надписей каждый кадр — лишняя нагрузка.
 local legitBagAt = 0
 local function legitBagScan(now)
 	if now - legitBagAt < 0.5 then
@@ -2332,7 +6018,7 @@ local function legitBagScan(now)
 			and label.Visible
 			and label.TextTransparency < 0.9
 			and farmHudLabelVisible(label)
-			and farmHudCheckText(label, label.Text) then
+			and farmHudCheckText(label, label.Text, farmBagWords) then
 			return true
 		end
 	end
@@ -2420,6 +6106,7 @@ local function farmUpdateRole(now)
 	if farmRole ~= previousRole then
 		-- Смена роли: даём ресету шанс сработать заново.
 		farmFullLatch = false
+		farmFullNote = ""
 	end
 
 	return farmRole
@@ -2505,12 +6192,13 @@ local function farmRequestReset(now, note)
 	farmWatchLast = nil
 	farmStatGainAt = {}
 	farmTarget = nil
-	farmNextSelectAt = 0
 
 	for _, record in pairs(farmRecords) do
 		record.readyAt = 0
 		record.attempts = 0
+		record.fails = 0
 		record.best = math.huge
+		record.progressAt = 0
 	end
 
 	if not farmKillCharacter() then
@@ -2554,14 +6242,31 @@ local function farmResumeScanner(now)
 end
 
 
-local function farmUpdate()
+local function farmUpdate(stepDt)
 	if not farmRunning then
 		return
 	end
 
 	local now = os.clock()
+	local dt = tonumber(stepDt) or (1 / 60)
+	if dt <= 0 then
+		dt = 1 / 60
+	elseif dt > 0.1 then
+		dt = 0.1
+	end
 	farmResumeScanner(now)
 	farmUpdateRole(now)
+
+	if farmStatusLabel and now - farmStatusAt >= 0.25 then
+		farmStatusAt = now
+		if farmResetPendingAt > 0 then
+			farmStatusLabel.Text = "Фарм монет • ресет..."
+		elseif farmRole == "murderer" and farmFullNote ~= "" then
+			farmStatusLabel.Text = farmFullNote
+		else
+			farmStatusLabel.Text = "Фарм монет • ресетов: " .. tostring(farmResetCount)
+		end
+	end
 
 	-- Проверка, что авторесет реально сработал. Клиентский kill иногда
 	-- не принимается сервером — тогда персонаж не меняется, и раньше
@@ -2612,21 +6317,24 @@ local function farmUpdate()
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local hrp = character and character:FindFirstChild("HumanoidRootPart")
 
-	if not character or not humanoid or not hrp or humanoid.Health <= 0 then
+	if not character or not humanoid or not hrp or not hrp:IsA("BasePart") or humanoid.Health <= 0 then
 		if farmLastCharacter then
+			local previous = farmLastCharacter
 			farmLastCharacter = nil
 			farmTarget = nil
-			farmClearAlign()
-			farmRestoreCollisions()
+			farmNextSelectAt = 0
+			farmStopFlight(previous)
 		end
 		return
 	end
 
 	if farmLastCharacter ~= character then
+		if farmLastCharacter then
+			farmStopFlight(farmLastCharacter)
+		end
 		farmLastCharacter = character
 		farmTarget = nil
 		farmNextSelectAt = 0
-		farmClearAlign()
 		farmTrackCharacter(character)
 	end
 
@@ -2663,7 +6371,10 @@ local function farmUpdate()
 	end
 
 	for part in pairs(farmCharacterParts) do
-		if part.Parent then
+		if part and part.Parent then
+			if farmCollisions[part] == nil then
+				farmCollisions[part] = part.CanCollide
+			end
 			if part.CanCollide then
 				part.CanCollide = false
 			end
@@ -2679,31 +6390,45 @@ local function farmUpdate()
 		humanoid.AutoRotate = false
 	end
 
-	farmEnsureAlign(hrp)
-	farmAlign.MaxVelocity = FARM_SPEED
-	if farmOrientation then
-		farmOrientation.CFrame = farmLieFrame(hrp.Position)
+	if not farmEnsureAlign(hrp) then
+		return
 	end
 
+	-- Подтверждение касаний: ждём исчезновения/смещения части или роста счётчика.
+	-- Неудачное касание не блокирует выбор следующей цели.
 	for index = #farmPendingTouches, 1, -1 do
 		local pending = farmPendingTouches[index]
 		local part = pending.part
-		local collected = not part.Parent
-			or part.Transparency >= 0.99
-			or (part.Position - pending.pos).Magnitude > FARM_DRIFT
+		local collected = false
+		if not part or not part.Parent then
+			collected = true
+		elseif part.Transparency >= 0.99 or (part.Position - pending.pos).Magnitude > FARM_DRIFT then
+			collected = true
+		elseif pending.stats then
+			local snapshot = farmStatsSnapshot()
+			for name, value in pairs(snapshot) do
+				local before = pending.stats[name]
+				if before and value > before then
+					collected = true
+					break
+				end
+			end
+		end
+
 		if collected then
 			table.remove(farmPendingTouches, index)
 			farmFailStreak = 0
 			farmFailParts = setmetatable({}, { __mode = "k" })
-			farmRecords[part] = nil
-			farmCollected[part] = now + FARM_COLLECTED_TTL
+			if part then
+				if farmRecords[part] then
+					farmRecords[part] = nil
+				end
+				farmCollected[part] = now + FARM_COLLECTED_TTL
+			end
 			local capped = farmNoteCollection()
 			if capped and farmAutoReset and not farmFullLatch then
 				farmRequestReset(now, "счётчик замер на " .. tostring(FARM_BAG_FULL))
 				return
-			end
-			if farmTarget and farmTarget.part == part then
-				farmTarget = nil
 			end
 		elseif now - pending.at >= FARM_TOUCH_CHECK then
 			table.remove(farmPendingTouches, index)
@@ -2711,13 +6436,15 @@ local function farmUpdate()
 			if record then
 				record.fails = (record.fails or 0) + 1
 				if record.fails >= FARM_FAIL_LIMIT then
-					-- Конфета не исчезает после касаний: скорее всего это
+					-- Монета не исчезает после касаний: скорее всего это
 					-- декорация. Пропускаем её, чтобы не залипать на ней.
 					record.fails = 0
 					record.readyAt = now + 60
+				elseif record.readyAt < now then
+					record.readyAt = now + 0.5
 				end
 			end
-			if not farmFailParts[part] then
+			if part and not farmFailParts[part] then
 				farmFailParts[part] = true
 				farmFailStreak = farmFailStreak + 1
 			end
@@ -2726,11 +6453,19 @@ local function farmUpdate()
 
 	if farmTarget then
 		local part = farmTarget.part
-		if not part.Parent then
-			farmRecords[part] = nil
+		if not part or not part.Parent or part.Transparency >= 0.99 then
+			if part then
+				farmRecords[part] = nil
+				farmCollected[part] = now + FARM_COLLECTED_TTL
+			end
 			farmTarget = nil
+			local capped = farmNoteCollection()
+			if capped and farmAutoReset and not farmFullLatch then
+				farmRequestReset(now, "счётчик замер на " .. tostring(FARM_BAG_FULL))
+				return
+			end
 		elseif (part.Position - farmTarget.anchor).Magnitude > FARM_DRIFT then
-			-- конфета уехала (её уже подобрали / унесли) — за ней не гонимся
+			-- монета уехала (её уже подобрали / унесли) — за ней не гонимся
 			farmTarget.pos = part.Position
 			farmTarget.readyAt = now + 10
 			farmTarget = nil
@@ -2741,56 +6476,89 @@ local function farmUpdate()
 				farmTarget.best = distance
 				farmTarget.progressAt = now
 			elseif now - farmTarget.progressAt > FARM_STALL then
-				farmTarget.readyAt = now + 10
+				farmTarget.readyAt = now + 1
 				farmTarget = nil
 			end
 		end
 	end
 
+	-- Следующая цель выбирается сразу, как только предыдущая подтверждена.
 	if not farmTarget and now >= farmNextSelectAt then
 		farmTarget = farmFindTarget(hrp.Position)
 		if farmTarget then
 			farmTarget.anchor = farmTarget.pos
 			farmTarget.best = (farmTarget.pos - hrp.Position).Magnitude
 			farmTarget.progressAt = now
+			farmTarget.attempts = farmTarget.attempts or 0
+			farmTarget.fails = farmTarget.fails or 0
 			farmNextSelectAt = now
 		else
 			farmNextSelectAt = now + 0.15
 		end
 	end
 
-	local targetPos = farmTarget and farmTarget.pos or hrp.Position
-	local distance = (targetPos - hrp.Position).Magnitude
-	local reach = FARM_REACH + (farmTarget and farmTarget.radius or 0)
+	if farmTarget then
+		local targetPos = farmTarget.pos
+		local delta = targetPos - hrp.Position
+		local distance = delta.Magnitude
+		local reach = FARM_REACH + (farmTarget.radius or 0)
+		local stepDistance = FARM_SPEED * dt
 
-	if farmTarget and distance <= reach then
-		local part = farmTarget.part
-		local touchPos = part.Position
-		local fireStarted = farmTouch(part, hrp)
-		farmTarget.attempts = farmTarget.attempts + 1
-		farmTarget.readyAt = now + FARM_TOUCH_CHECK + FARM_RETOUCH * math.min(farmTarget.attempts, 4)
-		if fireStarted then
-			farmPendingTouches[#farmPendingTouches + 1] = {
-				part = part,
-				pos = touchPos,
-				at = now,
-			}
-			if #farmPendingTouches > 8 then
-				table.remove(farmPendingTouches, 1)
+		if distance <= stepDistance + reach then
+			-- Прилетаем в центр цели, но не ниже пола, и сразу сообщаем игре о касании.
+			local touchPos = farmGroundPosition(character, humanoid, hrp, targetPos, false, false)
+			hrp.CFrame = farmLieFrame(touchPos)
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			local part = farmTarget.part
+			local attempts = (farmTarget.attempts or 0) + 1
+			farmTarget.attempts = attempts
+			farmTarget.readyAt = now + FARM_TOUCH_CHECK + FARM_RETOUCH * math.min(attempts, 4)
+			local statsBefore = farmStatsSnapshot()
+			local fireStarted = farmTouch(part, hrp)
+			if fireStarted then
+				farmPendingTouches[#farmPendingTouches + 1] = {
+					part = part,
+					pos = targetPos,
+					at = now,
+					stats = statsBefore,
+				}
+				if #farmPendingTouches > 8 then
+					table.remove(farmPendingTouches, 1)
+				end
+			else
+				-- В исполнителе нет firetouchinterest — не считаем касание успешным.
+				farmTarget.fails = (farmTarget.fails or 0) + 1
+				if farmTarget.fails >= FARM_FAIL_LIMIT then
+					farmTarget.fails = 0
+					farmTarget.readyAt = now + 60
+				end
 			end
+			farmTarget = nil
+			farmNextSelectAt = now
+			return
 		end
-		farmTarget = nil
-		farmNextSelectAt = now
-	else
-		farmAlign.MaxVelocity = FARM_SPEED
-		if math.abs(targetPos.Y - hrp.Position.Y) > FARM_MAX_Y_DIFF then
-			-- Цель резко выше или ниже: движемся только по горизонтали,
-			-- иначе персонаж улетает вверх / уходит под карту.
-			farmAlign.Position = Vector3.new(targetPos.X, hrp.Position.Y, targetPos.Z)
-		else
-			farmAlign.Position = targetPos
+
+		if distance > 0 then
+			-- Пошаговый полёт напрямую через CFrame со скоростью FARM_SPEED.
+			local nextPos = hrp.Position + Vector3.new(
+				delta.X / distance * stepDistance,
+				delta.Y / distance * stepDistance,
+				delta.Z / distance * stepDistance
+			)
+			nextPos = farmGroundPosition(character, humanoid, hrp, nextPos, false, false)
+			hrp.CFrame = farmLieFrame(nextPos)
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			return
 		end
 	end
+
+	-- Цели нет: встаём ровно на пол и держим позицию, не проваливаясь.
+	local standPos = farmGroundPosition(character, humanoid, hrp, hrp.Position, true, true)
+	hrp.CFrame = CFrame.new(standPos)
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
 end
 
 local function farmStop()
@@ -2814,32 +6582,40 @@ local function farmStop()
 	end
 
 	farmScanner = nil
+	farmNextSweepAt = 0
 	farmTarget = nil
+	farmNextSelectAt = 0
+	local previousCharacter = farmLastCharacter
 	farmLastCharacter = nil
 	farmPendingTouches = {}
 	farmCollected = setmetatable({}, { __mode = "k" })
 	farmFailParts = setmetatable({}, { __mode = "k" })
 	farmFailStreak = 0
+	farmHudAt = 0
 	farmHudHits = 0
 	farmHudClear = 0
+	farmHudCacheAt = -math.huge
+	farmHudCache = {}
+	farmHudCounters = setmetatable({}, { __mode = "k" })
 	farmFullLatch = false
 	farmCapStuck = 0
 	farmStatsGrowing = {}
+	farmStatsLast = nil
 	farmResetPendingAt = 0
 	farmResetPendingCharacter = nil
 	farmResetSawDead = false
 	farmResetDeadAt = 0
-	farmClearAlign()
-	farmRestoreCollisions()
+	farmWatchAt = 0
+	farmWatchLast = nil
+	farmStatGainAt = {}
+	farmStopFlight(previousCharacter)
 	farmCollisions = {}
 	farmCharacterParts = {}
 	farmRecords = {}
-
-	local character = player.Character
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	if humanoid then
-		humanoid.PlatformStand = false
-		humanoid.AutoRotate = true
+	farmResetCount = 0
+	farmFullNote = ""
+	if farmStatusLabel then
+		farmStatusLabel.Text = "Фарм монет • выключен"
 	end
 end
 
@@ -2848,25 +6624,60 @@ local function farmStart()
 		farmStop()
 	end
 
+	-- Подчищаем возможные старые подключения/полёт от прошлого запуска.
+	if farmStepConnection then
+		farmStepConnection:Disconnect()
+		farmStepConnection = nil
+	end
+	if farmAddedConnection then
+		farmAddedConnection:Disconnect()
+		farmAddedConnection = nil
+	end
+	if farmRemovedConnection then
+		farmRemovedConnection:Disconnect()
+		farmRemovedConnection = nil
+	end
+	if farmCharacterConnection then
+		farmCharacterConnection:Disconnect()
+		farmCharacterConnection = nil
+	end
+
 	farmRunning = true
 	farmRecords = {}
 	farmTarget = nil
+	farmNextSelectAt = 0
+	farmLastCharacter = nil
+	farmFlightActive = false
+	farmFlightCharacter = nil
 	farmPendingTouches = {}
+	farmCollected = setmetatable({}, { __mode = "k" })
 	farmFailParts = setmetatable({}, { __mode = "k" })
 	farmFailStreak = 0
+	farmHudAt = 0
 	farmHudHits = 0
 	farmHudClear = 0
 	farmHudCacheAt = -math.huge
 	farmHudCache = {}
+	farmHudCounters = setmetatable({}, { __mode = "k" })
 	farmFullLatch = false
 	farmCapStuck = 0
 	farmStatsGrowing = {}
 	farmStatsLast = farmStatsSnapshot()
+	farmRole = "unknown"
+	farmRoleAt = 0
 	farmResetAt = 0
 	farmResetPendingAt = 0
 	farmResetPendingCharacter = nil
 	farmResetSawDead = false
 	farmResetDeadAt = 0
+	farmResetCount = 0
+	farmFullNote = ""
+	if farmStatusLabel then
+		farmStatusLabel.Text = "Фарм монет • идёт сбор"
+	end
+	farmWatchAt = 0
+	farmWatchLast = nil
+	farmStatGainAt = {}
 	farmScanner = farmNewScanner()
 	farmNextSweepAt = os.clock() + FARM_SWEEP_INTERVAL
 
@@ -2876,10 +6687,14 @@ local function farmStart()
 		end
 	end)
 	farmRemovedConnection = workspace.DescendantRemoving:Connect(function(part)
-		farmDropRecord(part)
+		if part then
+			farmDropRecord(part)
+		end
 	end)
 
-	farmStepConnection = RunService.Stepped:Connect(farmUpdate)
+	farmStepConnection = RunService.Stepped:Connect(function(_, stepDt)
+		farmUpdate(stepDt)
+	end)
 end
 
 local autofarmButton = createToggleButton(mainPage, "Autofarm", false, function(state)
@@ -2923,9 +6738,6 @@ farmSettingsLayout.Parent = farmSettingsBody
 
 local farmSpeedRow = createSlider(farmSettingsBody, "Скорость фарма", FARM_MIN_SPEED, FARM_MAX_SPEED, FARM_SPEED, function(value)
 	FARM_SPEED = math.floor(value + 0.5)
-	if farmAlign then
-		farmAlign.MaxVelocity = FARM_SPEED
-	end
 end)
 farmSpeedRow.LayoutOrder = 3
 
@@ -2934,9 +6746,36 @@ local farmBagRow = createSlider(farmSettingsBody, "Мешок полон на", 
 end)
 farmBagRow.LayoutOrder = 4
 
+local farmAutoResetRow = createToggle(farmSettingsBody, "Авторесет при полном мешке", true, function(state)
+	farmAutoReset = state
+	-- Защёлка сбрасывается, чтобы новый режим сработал сразу.
+	farmFullLatch = false
+	if not state then
+		farmFullNote = ""
+	end
+end)
+farmAutoResetRow.LayoutOrder = 5
+
+farmStatusLabel = Instance.new("TextLabel")
+farmStatusLabel.Size = UDim2.new(1, 0, 0, 28)
+farmStatusLabel.BackgroundTransparency = 1
+farmStatusLabel.Font = Enum.Font.GothamMedium
+farmStatusLabel.TextSize = 12
+farmStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+farmStatusLabel.TextColor3 = THEME.accent
+farmStatusLabel.Text = "Фарм монет • выключен"
+farmStatusLabel.LayoutOrder = 6
+farmStatusLabel.Parent = farmSettingsBody
+
+table.insert(accentListeners, function()
+	farmStatusLabel.TextColor3 = THEME.accent
+end)
+
 local farmSettingsRows = {
 	farmSpeedRow,
 	farmBagRow,
+	farmAutoResetRow,
+	farmStatusLabel,
 }
 local farmSettingsOpen = true
 local farmSettingsTween
@@ -3056,401 +6895,8 @@ placeholder.Text = "Скоро здесь что-то будет"
 placeholder.LayoutOrder = 9
 placeholder.Parent = mainPage
 
-local settingsPage = createTab("Настройки")
 
-local function applySize()
-	root.Size = UDim2.fromOffset(menuWidth, menuHeight)
-	shadow.Size = UDim2.fromOffset(menuWidth + 20, menuHeight + 22)
-end
-
-local function createColorRow(page)
-	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, 0, 0, 68)
-	row.BackgroundColor3 = THEME.surface
-	row.BorderSizePixel = 0
-	row.Parent = page
-	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
-
-	local label = Instance.new("TextLabel")
-	label.Position = UDim2.fromOffset(14, 10)
-	label.Size = UDim2.new(1, -28, 0, 16)
-	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.GothamMedium
-	label.TextSize = 13
-	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.TextColor3 = THEME.text
-	label.Text = "Цвет акцента"
-	label.Parent = row
-
-	local strip = Instance.new("Frame")
-	strip.Position = UDim2.fromOffset(12, 32)
-	strip.Size = UDim2.new(1, -24, 0, 26)
-	strip.BackgroundTransparency = 1
-	strip.Parent = row
-	local stripLayout = Instance.new("UIListLayout")
-	stripLayout.FillDirection = Enum.FillDirection.Horizontal
-	stripLayout.Padding = UDim.new(0, 8)
-	stripLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	stripLayout.Parent = strip
-
-	local palette = {
-		Color3.fromRGB(112, 96, 255),
-		Color3.fromRGB(64, 132, 255),
-		Color3.fromRGB(46, 196, 182),
-		Color3.fromRGB(76, 200, 120),
-		Color3.fromRGB(255, 150, 60),
-		Color3.fromRGB(240, 80, 120),
-	}
-
-	local swatches = {}
-
-	for _, color in ipairs(palette) do
-		local swatch = Instance.new("TextButton")
-		swatch.Size = UDim2.fromOffset(24, 24)
-		swatch.BackgroundColor3 = color
-		swatch.AutoButtonColor = false
-		swatch.Text = ""
-		swatch.Parent = strip
-		Instance.new("UICorner", swatch).CornerRadius = UDim.new(1, 0)
-
-		local outline = Instance.new("UIStroke")
-		outline.Color = Color3.fromRGB(255, 255, 255)
-		outline.Thickness = 2
-		outline.Transparency = 1
-		outline.Parent = swatch
-		themeLocked[swatch] = true
-
-		swatch.Activated:Connect(function()
-			setAccent(color)
-			for _, other in ipairs(swatches) do
-				local stroke = other:FindFirstChildOfClass("UIStroke")
-				if stroke then
-					stroke.Transparency = other == swatch and 0 or 1
-				end
-			end
-		end)
-
-		table.insert(swatches, swatch)
-	end
-
-	local first = swatches[1]
-	local firstStroke = first and first:FindFirstChildOfClass("UIStroke")
-	if firstStroke then
-		firstStroke.Transparency = 0
-	end
-
-	-- Нужно для кнопки "Сбросить оформление": вернуть подсветку на первый цвет.
-	accentSwatchSelect = function(index)
-		for position, other in ipairs(swatches) do
-			local stroke = other:FindFirstChildOfClass("UIStroke")
-			if stroke then
-				stroke.Transparency = position == index and 0 or 1
-			end
-		end
-	end
-
-	return row
-end
-
-createSlider(settingsPage, "Ширина меню", 400, 760, menuWidth, function(value)
-	menuWidth = math.floor(value + 0.5)
-	applySize()
-end)
-createSlider(settingsPage, "Высота меню", 260, 520, menuHeight, function(value)
-	menuHeight = math.floor(value + 0.5)
-	applySize()
-end)
-createColorRow(settingsPage)
-
--- ============================ Оформление меню ============================
--- Раздел сделан по мотивам Appearance из большого скрипта, но переписан под
--- это меню: меняются только цвета/масштаб/скругление, логика не затрагивается.
-local function buildMenuLook(page)
-	local defaults = {
-		background = Color3.fromRGB(22, 23, 28),
-		surface = Color3.fromRGB(32, 34, 42),
-		surfaceSoft = Color3.fromRGB(44, 47, 57),
-		stroke = Color3.fromRGB(58, 62, 74),
-		text = Color3.fromRGB(238, 240, 245),
-		muted = Color3.fromRGB(138, 144, 160),
-		accent = Color3.fromRGB(112, 96, 255),
-	}
-
-	local presets = {
-		{name = "Тёмная",
-			background = Color3.fromRGB(22, 23, 28), surface = Color3.fromRGB(32, 34, 42),
-			surfaceSoft = Color3.fromRGB(44, 47, 57), stroke = Color3.fromRGB(58, 62, 74),
-			text = Color3.fromRGB(238, 240, 245), muted = Color3.fromRGB(138, 144, 160),
-			accent = Color3.fromRGB(112, 96, 255)},
-		{name = "Полночь",
-			background = Color3.fromRGB(12, 14, 20), surface = Color3.fromRGB(20, 23, 32),
-			surfaceSoft = Color3.fromRGB(30, 34, 46), stroke = Color3.fromRGB(45, 51, 67),
-			text = Color3.fromRGB(232, 236, 246), muted = Color3.fromRGB(128, 138, 158),
-			accent = Color3.fromRGB(92, 120, 255)},
-		{name = "Светлая",
-			background = Color3.fromRGB(236, 238, 244), surface = Color3.fromRGB(250, 251, 255),
-			surfaceSoft = Color3.fromRGB(228, 231, 240), stroke = Color3.fromRGB(202, 207, 222),
-			text = Color3.fromRGB(32, 36, 48), muted = Color3.fromRGB(108, 116, 134),
-			accent = Color3.fromRGB(92, 86, 235)},
-		{name = "Неон",
-			background = Color3.fromRGB(8, 10, 16), surface = Color3.fromRGB(16, 18, 28),
-			surfaceSoft = Color3.fromRGB(26, 30, 44), stroke = Color3.fromRGB(41, 45, 65),
-			text = Color3.fromRGB(236, 240, 255), muted = Color3.fromRGB(126, 136, 164),
-			accent = Color3.fromRGB(0, 220, 200)},
-		{name = "Алая",
-			background = Color3.fromRGB(24, 14, 18), surface = Color3.fromRGB(36, 20, 26),
-			surfaceSoft = Color3.fromRGB(50, 28, 36), stroke = Color3.fromRGB(66, 36, 46),
-			text = Color3.fromRGB(248, 236, 240), muted = Color3.fromRGB(168, 132, 144),
-			accent = Color3.fromRGB(235, 64, 92)},
-		{name = "Золото",
-			background = Color3.fromRGB(22, 20, 14), surface = Color3.fromRGB(34, 31, 22),
-			surfaceSoft = Color3.fromRGB(48, 44, 30), stroke = Color3.fromRGB(64, 58, 40),
-			text = Color3.fromRGB(248, 244, 232), muted = Color3.fromRGB(170, 160, 132),
-			accent = Color3.fromRGB(240, 190, 70)},
-		{name = "Океан",
-			background = Color3.fromRGB(12, 18, 26), surface = Color3.fromRGB(20, 30, 42),
-			surfaceSoft = Color3.fromRGB(30, 44, 60), stroke = Color3.fromRGB(42, 60, 80),
-			text = Color3.fromRGB(232, 242, 252), muted = Color3.fromRGB(130, 152, 176),
-			accent = Color3.fromRGB(56, 160, 255)},
-	}
-
-	local container = Instance.new("Frame")
-	container.Size = UDim2.new(1, 0, 0, 0)
-	container.AutomaticSize = Enum.AutomaticSize.Y
-	container.BackgroundTransparency = 1
-	container.LayoutOrder = 51
-	container.Visible = false
-	container.Parent = page
-
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 8)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = container
-
-	local titleLabel = Instance.new("TextLabel")
-	titleLabel.Size = UDim2.new(1, 0, 0, 22)
-	titleLabel.BackgroundTransparency = 1
-	titleLabel.Font = Enum.Font.GothamBold
-	titleLabel.TextSize = 13
-	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-	titleLabel.TextColor3 = THEME.text
-	titleLabel.Text = "Тема меню"
-	titleLabel.LayoutOrder = 1
-	titleLabel.Parent = container
-
-	local strip = Instance.new("Frame")
-	strip.Size = UDim2.new(1, 0, 0, math.ceil(#presets / 2) * 38)
-	strip.BackgroundTransparency = 1
-	strip.LayoutOrder = 2
-	strip.Parent = container
-
-	local grid = Instance.new("UIGridLayout")
-	grid.CellSize = UDim2.new(0.5, -4, 0, 30)
-	grid.CellPadding = UDim2.new(0, 8, 0, 8)
-	grid.SortOrder = Enum.SortOrder.LayoutOrder
-	grid.Parent = strip
-
-	-- Перекрашивает уже созданные элементы: старый цвет -> новый цвет.
-	local function applyPalette(colors)
-		local map = {}
-		for key, fallback in pairs(defaults) do
-			local oldValue = THEME[key]
-			local newValue = colors[key] or fallback
-			if newValue ~= oldValue then
-				map[oldValue] = newValue
-			end
-			THEME[key] = newValue
-		end
-
-		setAccent(THEME.accent)
-		refreshTabs()
-
-		for _, object in ipairs(gui:GetDescendants()) do
-			if not themeLocked[object] then
-				if object:IsA("GuiObject") then
-					local mapped = map[object.BackgroundColor3]
-					if mapped then
-						object.BackgroundColor3 = mapped
-					end
-				end
-				if object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox") then
-					local mapped = map[object.TextColor3]
-					if mapped then
-						object.TextColor3 = mapped
-					end
-				end
-				if object:IsA("ScrollingFrame") then
-					local mapped = map[object.ScrollBarImageColor3]
-					if mapped then
-						object.ScrollBarImageColor3 = mapped
-					end
-				end
-				if object:IsA("UIStroke") then
-					local mapped = map[object.Color]
-					if mapped then
-						object.Color = mapped
-					end
-				end
-			end
-		end
-	end
-
-	-- Масштаб: умножаем поверх уже существующего масштаба (важно для телефона).
-	local rootScaleBase, shadowScaleBase
-	local function applyScale(multiplier)
-		local function ensure(container2)
-			local uiScale = container2:FindFirstChildOfClass("UIScale")
-			if not uiScale then
-				uiScale = Instance.new("UIScale")
-				uiScale.Parent = container2
-			end
-			return uiScale
-		end
-
-		local rootScale = ensure(root)
-		if not rootScaleBase then
-			rootScaleBase = rootScale.Scale
-		end
-		rootScale.Scale = rootScaleBase * multiplier
-
-		local shadowScale = ensure(shadow)
-		if not shadowScaleBase then
-			shadowScaleBase = shadowScale.Scale
-		end
-		shadowScale.Scale = shadowScaleBase * multiplier
-	end
-
-	-- Скругление: запоминаем исходные радиусы, чтобы пилюли/круги не ломались.
-	local cornerBase
-	local function applyCorners(multiplier)
-		if not cornerBase then
-			cornerBase = {}
-			for _, object in ipairs(gui:GetDescendants()) do
-				if object:IsA("UICorner") then
-					cornerBase[object] = object.CornerRadius
-				end
-			end
-		end
-		for object, cornerRadius in pairs(cornerBase) do
-			object.CornerRadius = UDim.new(cornerRadius.Scale,
-				math.floor(cornerRadius.Offset * multiplier + 0.5))
-		end
-	end
-
-	local function createActionButton(parent, text, callback)
-		local button = Instance.new("TextButton")
-		button.Size = UDim2.new(1, 0, 0, 40)
-		button.BackgroundColor3 = THEME.surface
-		button.AutoButtonColor = false
-		button.Font = Enum.Font.GothamBold
-		button.TextSize = 13
-		button.TextColor3 = THEME.accent
-		button.Text = text
-		button.Parent = parent
-		Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
-
-		local stroke = Instance.new("UIStroke")
-		stroke.Color = THEME.accent
-		stroke.Thickness = 1
-		stroke.Transparency = 0.5
-		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		stroke.Parent = button
-
-		table.insert(accentListeners, function()
-			button.TextColor3 = THEME.accent
-			stroke.Color = THEME.accent
-		end)
-
-		button.Activated:Connect(callback)
-		return button
-	end
-
-	local scaleRow, setScaleValue = createSlider(container, "Масштаб меню", 0.8, 1.2, 1, function(value)
-		applyScale(value)
-	end)
-	scaleRow.LayoutOrder = 3
-
-	local cornerRow, setCornerValue = createSlider(container, "Скругление углов", 0.4, 1.5, 1, function(value)
-		applyCorners(value)
-	end)
-	cornerRow.LayoutOrder = 4
-
-	local presetButtons = {}
-
-	local function selectPreset(button)
-		for _, other in ipairs(presetButtons) do
-			local stroke = other:FindFirstChildOfClass("UIStroke")
-			if stroke then
-				stroke.Transparency = other == button and 0 or 1
-			end
-		end
-	end
-
-	for index, preset in ipairs(presets) do
-		local button = Instance.new("TextButton")
-		button.Size = UDim2.fromOffset(0, 0)
-		button.BackgroundColor3 = preset.accent
-		button.AutoButtonColor = false
-		button.Font = Enum.Font.GothamBold
-		button.TextSize = 12
-		button.TextColor3 = Color3.fromRGB(255, 255, 255)
-		button.Text = preset.name
-		button.LayoutOrder = index
-		button.Parent = strip
-		Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
-
-		local stroke = Instance.new("UIStroke")
-		stroke.Color = Color3.fromRGB(255, 255, 255)
-		stroke.Thickness = 2
-		stroke.Transparency = 1
-		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		stroke.Parent = button
-
-		themeLocked[button] = true
-
-		button.Activated:Connect(function()
-			applyPalette(preset)
-			selectPreset(button)
-		end)
-
-		table.insert(presetButtons, button)
-	end
-
-	selectPreset(presetButtons[1])
-
-	local resetButton = createActionButton(container, "Сбросить оформление", function()
-		applyPalette(defaults)
-		if setScaleValue then
-			setScaleValue(1)
-		end
-		if setCornerValue then
-			setCornerValue(1)
-		end
-		if accentSwatchSelect then
-			accentSwatchSelect(1)
-		end
-		selectPreset(presetButtons[1])
-	end)
-	resetButton.LayoutOrder = 5
-
-	return container
-end
-
-local menuLookBox = buildMenuLook(settingsPage)
-
-createToggleButton(settingsPage, "Оформление меню", false, function(state)
-	if menuLookBox then
-		menuLookBox.Visible = state
-	end
-end).LayoutOrder = 50
-
-local socialPage = createTab("Соц сети")
-tabs["Главная"].LayoutOrder = 1
-tabs["Pulse FARM"].LayoutOrder = 2
-tabs["Legit Farm"].LayoutOrder = 3
-tabs["Настройки"].LayoutOrder = 4
-tabs["Соц сети"].LayoutOrder = 5
-
+	-- ============================ Соц сети ============================
 local socialTitle = Instance.new("TextLabel")
 socialTitle.Size = UDim2.new(1, 0, 0, 30)
 socialTitle.BackgroundTransparency = 1
@@ -3497,7 +6943,6 @@ socialFooter.TextColor3 = THEME.muted
 socialFooter.Text = "Подпишитесь пожалуйста, я кучу нервов убил на это говно"
 socialFooter.LayoutOrder = 5
 socialFooter.Parent = socialPage
-
 
 local function pfInstallPulseFarm()
 	local page = pulseFarmPage
@@ -6117,6 +9562,7 @@ end
 	FarmRuntime.Webhook.install(context)
 end
 
-pfInstallPulseFarm()
+	pfInstallPulseFarm()
+end
 
-selectTab("Главная")
+installMigratedTabs()
