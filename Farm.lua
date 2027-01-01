@@ -1,3 +1,43 @@
+--[[
+	MiniMenu — единый скрипт для инжекта в игру через исполнитель (executor).
+	Не требует Roblox Studio, ModuleScript и серверных скриптов.
+
+	Как использовать:
+	1. Скопируй весь этот файл.
+	2. Вставь в исполнитель (Delta, Solara, Fluxus, Synapse и т.п.) и запусти в игре.
+	3. На компьютере меню открывается по LeftControl. На телефоне/планшете — по плавающей кнопке «Меню»: тап открывает меню, удержание (~0.45 с) включает перетаскивание кнопки.
+	4. Панель можно двигать за заголовок; перетаскивание не закрывает меню.
+	5. Скрипт сам определяет устройство (телефон, планшет, компьютер) и разрешение экрана и подстраивает размер меню.
+
+	Вкладки:
+	- «Главная» — Autofarm монет (скорость, порог полного мешка, авторесет) и Anti AFK;
+	  Home-фарм работает с ноуклипом (сквозь стены и полы) и собирает только монеты
+	  без остановок: долетает до цели, жмёт касание и сразу летит к следующей;
+	- «Pulse FARM» — автофарм-хаб: статистика, настройки фарма, роли, вебхук, боксы;
+	- «New AutoFarm BETA» — новый автофарм монет (после «Pulse FARM»): ноуклип-полёт
+	  стоя (стойка R15), скорость в студ/с, приоритет подземных монет, карточка статистики
+	  (средний доход монет/час, собрано за запуск/сессию, время фарма) и авторесет;
+	- «Legit Farm» — легальный автофарм монет/конфет с авторесетом;
+	- « Другие скрипты» — кнопка Anti AFK, открывающая встроенное окно Anti AFK;
+	- «Настройки» — акцентный цвет (6 пресетов + HSV-ползунки) и язык (RU / EN / UK);
+	- «Соц сети» — контакты разработчика.
+
+	В левом верхнем углу идёт общий таймер автофарма (Home, New AutoFarm, Legit Farm,
+	Pulse Farm, Role Farm); когда все автофармы выключены, он скрывается и сбрасывается в 00:00.
+	Выбранный акцент перекрашивает саму панель, карточки, строки и плавающую кнопку.
+
+	Совместимость: Real, Delta и другие исполнители. Все API исполнителя
+	(касания, getgenv, gethui, файлы, HTTP, VirtualUser, getcustomasset) ищутся
+	через Shared.ExecutorCompat и вызываются через pcall; при отсутствии функции
+	скрипт не падает, а соответствующая возможность отключается с понятным статусом.
+	Логотип встроен в скрипт (base64 JPEG) и пишется в MiniMenu/logo.jpg; без
+	файловых API рисуется запасной чёрный квадрат с белой «L».
+
+	Настройки сохраняются в файл MiniMenu_settings.json, если исполнитель
+	поддерживает функции isfile/readfile/writefile. Если нет — работают до конца сессии.
+	Пасхалка: при частом открытии меню в углу экрана появляется «ошибка».
+]]
+
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
@@ -25,7 +65,7 @@ local Shared = (function()
 
 local Shared = {}
 
-Shared.VERSION = "0.3.7"
+Shared.VERSION = "0.3.9"
 
 Shared.REMOTE_FOLDER_NAME = "MiniMenuRemotes"
 Shared.GET_SETTINGS_NAME = "GetSettings"
@@ -65,6 +105,7 @@ Shared.STRINGS = {
 	ru = {
 		title = "Loneliness Script",
 		["tabs.home"] = "Главная",
+		["tabs.newfarm"] = "New AutoFarm BETA",
 		["tabs.pulse"] = "Pulse FARM",
 		["tabs.legit"] = "Legit Farm",
 		["tabs.other"] = " Другие скрипты",
@@ -94,6 +135,7 @@ Shared.STRINGS = {
 	en = {
 		title = "Loneliness Script",
 		["tabs.home"] = "Home",
+		["tabs.newfarm"] = "New AutoFarm BETA",
 		["tabs.pulse"] = "Pulse FARM",
 		["tabs.legit"] = "Legit Farm",
 		["tabs.other"] = "Other scripts",
@@ -123,6 +165,7 @@ Shared.STRINGS = {
 	uk = {
 		title = "Loneliness Script",
 		["tabs.home"] = "Головна",
+		["tabs.newfarm"] = "New AutoFarm BETA",
 		["tabs.pulse"] = "Pulse FARM",
 		["tabs.legit"] = "Legit Farm",
 		["tabs.other"] = "Інші скрипти",
@@ -299,6 +342,396 @@ return Shared
 end)()
 
 -- ============================================================
+-- 0.1. Shared.ExecutorCompat — единый слой совместимости с исполнителями
+-- ============================================================
+-- Real, Delta, Solara, Fluxus, Synapse и другие по-разному отдают функции
+-- (глобально, только в getgenv(), в библиотеках syn/fluxus/krnl/delta/http),
+-- а часть API (gethui, CoreGui, VirtualUser, firetouchinterest, файлы, HTTP)
+-- может отсутствовать. Здесь всё ищется один раз и вызывается через pcall,
+-- чтобы скрипт не падал и мог понятно деградировать.
+
+Shared.ExecutorCompat = {}
+do
+	local fallbackEnv = {}
+	local cachedEnv
+
+	local function isEnvLike(value)
+		if type(value) ~= "table" and type(value) ~= "userdata" then
+			return false
+		end
+		local ok = pcall(function()
+			return value.__minimenu_probe
+		end)
+		return ok
+	end
+
+	local function readKey(container, key)
+		if container == nil then
+			return nil
+		end
+		local ok, value = pcall(function()
+			return container[key]
+		end)
+		if ok then
+			return value
+		end
+		return nil
+	end
+
+	local function rawGetgenv()
+		local ok, value = pcall(function()
+			if type(getgenv) == "function" then
+				return getgenv()
+			end
+			return nil
+		end)
+		if ok and isEnvLike(value) then
+			return value
+		end
+		local getter = readKey(_G, "getgenv")
+		if type(getter) == "function" then
+			local ok2, env = pcall(getter)
+			if ok2 and isEnvLike(env) then
+				return env
+			end
+		end
+		return nil
+	end
+
+	function Shared.ExecutorCompat.getenv()
+		if cachedEnv then
+			return cachedEnv
+		end
+		local env = rawGetgenv()
+		if not env then
+			env = isEnvLike(_G) and _G or fallbackEnv
+		end
+		cachedEnv = env
+		return env
+	end
+
+	local function envSources()
+		local list = {}
+		local env = Shared.ExecutorCompat.getenv()
+		list[1] = env
+		if _G ~= env and isEnvLike(_G) then
+			list[2] = _G
+		end
+		return list
+	end
+
+	local LIBRARY_NAMES = { "syn", "fluxus", "krnl", "delta", "http", "Hydroxide", "Krnl", "Fluxus" }
+
+	local function findFunction(names, allowLibraries)
+		local sources = envSources()
+		for _, name in ipairs(names) do
+			for _, source in ipairs(sources) do
+				local value = readKey(source, name)
+				if type(value) == "function" then
+					return value
+				end
+			end
+		end
+		if allowLibraries == false then
+			return nil
+		end
+		for _, libraryName in ipairs(LIBRARY_NAMES) do
+			local library
+			for _, source in ipairs(sources) do
+				local value = readKey(source, libraryName)
+				if type(value) == "table" or type(value) == "userdata" then
+					library = value
+					break
+				end
+			end
+			if library ~= nil then
+				for _, name in ipairs(names) do
+					local value = readKey(library, name)
+					if type(value) == "function" then
+						return value
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	Shared.ExecutorCompat.findFunction = findFunction
+
+	local identifyFn = findFunction({ "identifyexecutor", "getexecutorname", "getexploitname" }, false)
+	local identityCache
+	function Shared.ExecutorCompat.identity()
+		if identityCache then
+			return identityCache[1], identityCache[2]
+		end
+		local name, version = "Unknown", ""
+		if identifyFn then
+			local ok, rawName, rawVersion = pcall(identifyFn)
+			if ok and rawName ~= nil then
+				name = tostring(rawName)
+				if rawVersion ~= nil then
+					version = tostring(rawVersion)
+				end
+			end
+		end
+		identityCache = { name, version }
+		return name, version
+	end
+
+	-- Файловые API
+	local rawIsFile = findFunction({ "isfile" }, false)
+	local rawReadFile = findFunction({ "readfile" }, false)
+	local rawWriteFile = findFunction({ "writefile" }, false)
+	local rawIsFolder = findFunction({ "isfolder", "isdir" }, false)
+	local rawMakeFolder = findFunction({ "makefolder", "mkdir" }, false)
+
+	function Shared.ExecutorCompat.hasFileApi()
+		return rawIsFile ~= nil and rawReadFile ~= nil and rawWriteFile ~= nil
+	end
+
+	function Shared.ExecutorCompat.isfile(path)
+		if not rawIsFile or type(path) ~= "string" then
+			return false
+		end
+		local ok, result = pcall(rawIsFile, path)
+		return ok and result == true
+	end
+
+	function Shared.ExecutorCompat.readfile(path)
+		if not rawReadFile or type(path) ~= "string" then
+			return nil
+		end
+		local ok, result = pcall(rawReadFile, path)
+		if ok and type(result) == "string" then
+			return result
+		end
+		return nil
+	end
+
+	function Shared.ExecutorCompat.writefile(path, data)
+		if not rawWriteFile or type(path) ~= "string" or type(data) ~= "string" then
+			return false
+		end
+		local ok, result = pcall(rawWriteFile, path, data)
+		return ok and result ~= false
+	end
+
+	function Shared.ExecutorCompat.isfolder(path)
+		if not rawIsFolder or type(path) ~= "string" then
+			return false
+		end
+		local ok, result = pcall(rawIsFolder, path)
+		return ok and result == true
+	end
+
+	function Shared.ExecutorCompat.makefolder(path)
+		if not rawMakeFolder or type(path) ~= "string" then
+			return false
+		end
+		local ok, result = pcall(rawMakeFolder, path)
+		return ok and result ~= false
+	end
+
+	function Shared.ExecutorCompat.ensureFolder(path)
+		if not rawMakeFolder or type(path) ~= "string" or path == "" then
+			return false
+		end
+		if rawIsFolder and Shared.ExecutorCompat.isfolder(path) then
+			return true
+		end
+		return Shared.ExecutorCompat.makefolder(path)
+	end
+
+	-- getcustomasset / getsynasset
+	local rawGetCustomAsset = findFunction({ "getcustomasset", "getsynasset" })
+	function Shared.ExecutorCompat.hasCustomAsset()
+		return rawGetCustomAsset ~= nil
+	end
+
+	function Shared.ExecutorCompat.getcustomasset(path)
+		if not rawGetCustomAsset or type(path) ~= "string" then
+			return nil
+		end
+		local ok, asset = pcall(rawGetCustomAsset, path)
+		if ok and type(asset) == "string" and #asset > 0 then
+			return asset
+		end
+		return nil
+	end
+
+	-- HTTP-запросы (syn.request / http_request / request / http.request)
+	local rawHttpRequest
+	local function getHttpRequest()
+		if not rawHttpRequest then
+			rawHttpRequest = findFunction({ "http_request", "request" })
+		end
+		return rawHttpRequest
+	end
+	function Shared.ExecutorCompat.hasHttp()
+		return getHttpRequest() ~= nil
+	end
+
+	function Shared.ExecutorCompat.httpRequest(options)
+		local request = getHttpRequest()
+		if not request then
+			return false, "no http api"
+		end
+		local ok, response = pcall(request, options)
+		if not ok then
+			return false, tostring(response)
+		end
+		if type(response) ~= "table" then
+			return false, tostring(response)
+		end
+		local status = tonumber(response.StatusCode or response.status or response.Status or 0) or 0
+		return status >= 200 and status < 300, status
+	end
+
+	-- firetouchinterest(toucher, touched, state): state = 1 (касание) / 0 (отпускание),
+	-- оба аргумента обязаны быть BasePart (требование Real и др.).
+	-- Ищем лениво: некоторые исполнители подгружают функции уже после старта скрипта.
+	local rawTouch
+	local function getTouch()
+		if not rawTouch then
+			rawTouch = findFunction({ "firetouchinterest" })
+		end
+		return rawTouch
+	end
+	function Shared.ExecutorCompat.hasTouch()
+		return getTouch() ~= nil
+	end
+
+	local function isLiveBasePart(value)
+		if value == nil then
+			return false
+		end
+		local ok, result = pcall(function()
+			return typeof(value) == "Instance" and value:IsA("BasePart") and value.Parent ~= nil
+		end)
+		return ok and result == true
+	end
+
+	function Shared.ExecutorCompat.fireTouch(toucher, touched, state)
+		local fire = getTouch()
+		if not fire then
+			return false
+		end
+		if not isLiveBasePart(toucher) or not isLiveBasePart(touched) then
+			return false
+		end
+		local numericState = 0
+		if state == true or (type(state) == "number" and state > 0.5) then
+			numericState = 1
+		end
+		local ok = pcall(fire, toucher, touched, numericState)
+		return ok == true
+	end
+
+	-- Полное касание: сначала state 0, затем state 1.
+	-- part — цель (монета/часть жертвы), toucher — часть персонажа/ножа.
+	function Shared.ExecutorCompat.touch(part, toucher)
+		if not Shared.ExecutorCompat.fireTouch(toucher, part, 0) then
+			return false
+		end
+		Shared.ExecutorCompat.fireTouch(toucher, part, 1)
+		return true
+	end
+
+	-- Скрытый родитель GUI: gethui() / get_hidden_gui() → CoreGui → PlayerGui.
+	local rawGetHiddenGui = findFunction({ "gethui", "get_hidden_gui", "gethiddenui", "gethiddengui", "get_hidden_ui" })
+
+	function Shared.ExecutorCompat.gethui()
+		if not rawGetHiddenGui then
+			return nil
+		end
+		local ok, value = pcall(rawGetHiddenGui)
+		if ok and value ~= nil and typeof(value) == "Instance" then
+			return value
+		end
+		return nil
+	end
+
+	function Shared.ExecutorCompat.hasGethui()
+		return rawGetHiddenGui ~= nil
+	end
+
+	function Shared.ExecutorCompat.coreGui()
+		local ok, value = pcall(function()
+			return game:GetService("CoreGui")
+		end)
+		if ok and value ~= nil then
+			return value
+		end
+		return nil
+	end
+
+	local rawProtect = findFunction({ "protect_gui", "protectgui" })
+	function Shared.ExecutorCompat.protectGui(gui)
+		if not rawProtect or gui == nil then
+			return false
+		end
+		local ok = pcall(rawProtect, gui)
+		return ok == true
+	end
+
+	function Shared.ExecutorCompat.virtualUser()
+		local ok, service = pcall(function()
+			return game:GetService("VirtualUser")
+		end)
+		if ok and service ~= nil then
+			return service
+		end
+		return nil
+	end
+
+	local rawMouseClick = findFunction({ "mouse1click" })
+	local rawMousePress = findFunction({ "mouse1press" })
+	local rawMouseRelease = findFunction({ "mouse1release" })
+	function Shared.ExecutorCompat.clickMouse()
+		local used = false
+		if rawMouseClick then
+			local ok = pcall(rawMouseClick)
+			used = used or ok
+		end
+		if rawMousePress and rawMouseRelease then
+			local ok1 = pcall(rawMousePress)
+			local ok2 = pcall(rawMouseRelease)
+			used = used or (ok1 and ok2)
+		end
+		return used
+	end
+
+	function Shared.ExecutorCompat.describe()
+		return {
+			touch = Shared.ExecutorCompat.hasTouch(),
+			http = Shared.ExecutorCompat.hasHttp(),
+			files = Shared.ExecutorCompat.hasFileApi(),
+			gethui = rawGetHiddenGui ~= nil,
+			customAsset = rawGetCustomAsset ~= nil,
+			virtualUser = Shared.ExecutorCompat.virtualUser() ~= nil,
+			identify = identifyFn ~= nil,
+		}
+	end
+end
+
+-- Имя исполнителя и доступность ключевых API — в консоль при старте.
+do
+	local executorName, executorVersion = Shared.ExecutorCompat.identity()
+	local api = Shared.ExecutorCompat.describe()
+	print(string.format(
+		"[MiniMenu] Исполнитель: %s%s | API: touch=%s, http=%s, files=%s, gethui=%s, customasset=%s, VirtualUser=%s",
+		executorName,
+		executorVersion ~= "" and (" v" .. executorVersion) or "",
+		api.touch and "да" or "нет",
+		api.http and "да" or "нет",
+		api.files and "да" or "нет",
+		api.gethui and "да" or "нет",
+		api.customAsset and "да" or "нет",
+		api.virtualUser and "да" or "нет"
+	))
+end
+
+-- ============================================================
 -- 1. Локальное сохранение настроек (файл исполнителя, если доступен)
 -- ============================================================
 
@@ -312,7 +745,7 @@ while not camera do
 end
 
 local SETTINGS_FILE = "MiniMenu_settings.json"
-local hasFileApi = type(isfile) == "function" and type(readfile) == "function" and type(writefile) == "function"
+local hasFileApi = Shared.ExecutorCompat.hasFileApi()
 
 local saveRemote = nil
 local settings = table.clone(Shared.DEFAULT_SETTINGS)
@@ -320,31 +753,25 @@ local fetchOk = false
 local storageAvailable = false
 
 if hasFileApi then
-	local readOk, content = pcall(function()
-		if isfile(SETTINGS_FILE) then
-			return readfile(SETTINGS_FILE)
-		end
-		return nil
-	end)
-
-	if readOk and type(content) == "string" and #content > 0 then
-		local decodeOk, decoded = pcall(function()
-			return HttpService:JSONDecode(content)
-		end)
-		if decodeOk and type(decoded) == "table" then
-			settings = Shared.sanitizeSettings(decoded, Shared.DEFAULT_SETTINGS)
+	if Shared.ExecutorCompat.isfile(SETTINGS_FILE) then
+		local content = Shared.ExecutorCompat.readfile(SETTINGS_FILE)
+		if type(content) == "string" and #content > 0 then
+			local decodeOk, decoded = pcall(function()
+				return HttpService:JSONDecode(content)
+			end)
+			if decodeOk and type(decoded) == "table" then
+				settings = Shared.sanitizeSettings(decoded, Shared.DEFAULT_SETTINGS)
+			end
 		end
 	end
 
 	saveRemote = {
 		InvokeServer = function(_, payload)
-			local writeOk, err = pcall(function()
-				writefile(SETTINGS_FILE, HttpService:JSONEncode(payload))
-			end)
+			local writeOk = Shared.ExecutorCompat.writefile(SETTINGS_FILE, HttpService:JSONEncode(payload))
 			if writeOk then
 				return { ok = true }
 			end
-			return { ok = false, reason = tostring(err) }
+			return { ok = false, reason = "writefile недоступен или вернул ошибку" }
 		end,
 	}
 
@@ -378,7 +805,7 @@ local TAB_TOP = 74
 local TAB_H = 48
 local TAB_W = CONTENT_W
 local TAB_PAD = 4
-local TAB_SLOT_W = (TAB_W - TAB_PAD * 2) / 6 -- 84 (6 вкладок)
+local TAB_SLOT_W = (TAB_W - TAB_PAD * 2) / 7 -- 72 (7 вкладок)
 
 local TRACK_X = 102
 local TRACK_W = 350
@@ -413,8 +840,8 @@ local SLIDER_LABEL_KEYS = {
 	v = "slider.brightness",
 }
 
-local TAB_ORDER = { "home", "pulse", "legit", "other", "settings", "social" }
-local TAB_INDEX = { home = 1, pulse = 2, legit = 3, other = 4, settings = 5, social = 6 }
+local TAB_ORDER = { "home", "pulse", "newfarm", "legit", "other", "settings", "social" }
+local TAB_INDEX = { home = 1, pulse = 2, newfarm = 3, legit = 4, other = 5, settings = 6, social = 7 }
 
 local HUE_SEQUENCE = ColorSequence.new({
 	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 0)),
@@ -430,8 +857,11 @@ local currentAccent = Shared.hexToColor3(settings.accent)
 local currentContrast = Shared.getContrastTextColor(currentAccent)
 local currentAccentText = Shared.getAccentTextColor(currentAccent)
 
-local hsvH, hsvS, hsvV = Shared.rgbToHsv(currentAccent.R, currentAccent.G, currentAccent.B)
-local hsv = { h = hsvH, s = hsvS, v = hsvV }
+local hsv = {}
+do
+	local h, sat, val = Shared.rgbToHsv(currentAccent.R, currentAccent.G, currentAccent.B)
+	hsv.h, hsv.s, hsv.v = h, sat, val
+end
 
 local activeTab = "home"
 local saveStatus = "saved"
@@ -440,14 +870,15 @@ local saveStatus = "saved"
 -- 3. Вспомогательные функции: создание объектов и твины
 -- ============================================================
 
-local function corner(parent, radius)
+local UI = {}
+function UI.corner(parent, radius)
 	local c = Instance.new("UICorner")
 	c.CornerRadius = if typeof(radius) == "number" then UDim.new(0, radius) else radius
 	c.Parent = parent
 	return c
 end
 
-local function stroke(parent, color, transparency, thickness)
+function UI.stroke(parent, color, transparency, thickness)
 	local s = Instance.new("UIStroke")
 	s.Color = color or COLORS.white
 	s.Transparency = transparency or 0.88
@@ -457,7 +888,7 @@ local function stroke(parent, color, transparency, thickness)
 	return s
 end
 
-local function colorSequence(points)
+function UI.colorSequence(points)
 	local keypoints = {}
 	for _, point in ipairs(points) do
 		table.insert(keypoints, ColorSequenceKeypoint.new(point[1], point[2]))
@@ -465,7 +896,7 @@ local function colorSequence(points)
 	return ColorSequence.new(keypoints)
 end
 
-local function transparencySequence(points)
+function UI.transparencySequence(points)
 	local keypoints = {}
 	for _, point in ipairs(points) do
 		table.insert(keypoints, NumberSequenceKeypoint.new(point[1], point[2]))
@@ -473,16 +904,16 @@ local function transparencySequence(points)
 	return NumberSequence.new(keypoints)
 end
 
-local function addGradient(parent, colors, transparencyPoints, rotation)
+function UI.addGradient(parent, colors, transparencyPoints, rotation)
 	local g = Instance.new("UIGradient")
 	g.Color = colors or ColorSequence.new(COLORS.white)
-	g.Transparency = if transparencyPoints then transparencySequence(transparencyPoints) else NumberSequence.new(0)
+	g.Transparency = if transparencyPoints then UI.transparencySequence(transparencyPoints) else NumberSequence.new(0)
 	g.Rotation = rotation or 90
 	g.Parent = parent
 	return g
 end
 
-local function newFrame(props)
+function UI.newFrame(props)
 	local f = Instance.new("Frame")
 	f.BackgroundTransparency = 1
 	f.BorderSizePixel = 0
@@ -495,7 +926,7 @@ local function newFrame(props)
 	return f
 end
 
-local function newLabel(props)
+function UI.newLabel(props)
 	local l = Instance.new("TextLabel")
 	l.BackgroundTransparency = 1
 	l.BorderSizePixel = 0
@@ -513,7 +944,7 @@ local function newLabel(props)
 	return l
 end
 
-local function newButton(props)
+function UI.newButton(props)
 	local b = Instance.new("TextButton")
 	b.AutoButtonColor = false
 	b.BackgroundTransparency = 1
@@ -534,23 +965,26 @@ local function newButton(props)
 end
 
 -- Твины переиспользуются: одинаковые анимации не создают новые Tween и TweenInfo.
-local activeTweens = setmetatable({}, { __mode = "k" })
-local tweenCache = setmetatable({}, { __mode = "k" })
-local tweenInfos = {}
-local MAX_CACHED_TWEENS = 24
+-- Всё в одной таблице Tw: не тратим регистры основного чанка.
+local Tw = {
+	active = setmetatable({}, { __mode = "k" }),
+	cache = setmetatable({}, { __mode = "k" }),
+	infos = {},
+	maxCached = 24,
+}
 
-local function getTweenInfo(duration, style, direction)
+function Tw.info(duration, style, direction)
 	local key = duration .. "|" .. style.Name .. "|" .. direction.Name
-	local info = tweenInfos[key]
+	local info = Tw.infos[key]
 	if not info then
 		info = TweenInfo.new(duration, style, direction)
-		tweenInfos[key] = info
+		Tw.infos[key] = info
 	end
 	return info
 end
 
-local function cancelTween(obj, prop)
-	local perObject = activeTweens[obj]
+function Tw.cancel(obj, prop)
+	local perObject = Tw.active[obj]
 	if not perObject then
 		return
 	end
@@ -563,27 +997,27 @@ local function cancelTween(obj, prop)
 	end
 end
 
-local function isTweenActive(obj, prop)
-	local perObject = activeTweens[obj]
+function Tw.isActive(obj, prop)
+	local perObject = Tw.active[obj]
 	return perObject ~= nil and perObject[prop] ~= nil
 end
 
-local function setProp(obj, prop, value)
-	cancelTween(obj, prop)
+function Tw.set(obj, prop, value)
+	Tw.cancel(obj, prop)
 	if obj[prop] ~= value then
 		obj[prop] = value
 	end
 end
 
-local function tweenProp(obj, prop, value, duration, style, direction)
+function Tw.tween(obj, prop, value, duration, style, direction)
 	duration = duration or 0.25
 	style = style or Enum.EasingStyle.Quad
 	direction = direction or Enum.EasingDirection.Out
 
-	local perObject = activeTweens[obj]
+	local perObject = Tw.active[obj]
 	if not perObject then
 		perObject = {}
-		activeTweens[obj] = perObject
+		Tw.active[obj] = perObject
 	end
 
 	local old = perObject[prop]
@@ -594,16 +1028,16 @@ local function tweenProp(obj, prop, value, duration, style, direction)
 		end
 	end
 
-	local cache = tweenCache[obj]
+	local cache = Tw.cache[obj]
 	if not cache then
 		cache = { count = 0 }
-		tweenCache[obj] = cache
+		Tw.cache[obj] = cache
 	end
 
 	local cacheKey = prop .. "|" .. duration .. "|" .. style.Name .. "|" .. direction.Name .. "|" .. tostring(value)
 	local entry = cache[cacheKey]
 	if not entry then
-		local tween = TweenService:Create(obj, getTweenInfo(duration, style, direction), { [prop] = value })
+		local tween = TweenService:Create(obj, Tw.info(duration, style, direction), { [prop] = value })
 		entry = { tween = tween }
 		tween.Completed:Connect(function(state)
 			if state ~= Enum.PlaybackState.Completed then
@@ -617,7 +1051,7 @@ local function tweenProp(obj, prop, value, duration, style, direction)
 				perObject[prop] = nil
 			end
 		end)
-		if cache.count < MAX_CACHED_TWEENS then
+		if cache.count < Tw.maxCached then
 			cache[cacheKey] = entry
 			cache.count += 1
 		end
@@ -658,7 +1092,7 @@ Shared.MigratedBridge = {
 	userInputService = UserInputService,
 	player = player,
 	playerGui = playerGui,
-	virtualUser = game:GetService("VirtualUser"),
+	virtualUser = Shared.ExecutorCompat.virtualUser(),
 }
 
 -- ============================================================
@@ -708,10 +1142,80 @@ local viewportH = screenResolution.Y
 -- 4. Построение интерфейса
 -- ============================================================
 
-local oldGui = playerGui:FindFirstChild("MiniMenu")
-if oldGui then
-	oldGui:Destroy()
+-- Родитель GUI: gethui()/get_hidden_gui() → CoreGui → PlayerGui.
+-- В мобильных исполнителях (например, Delta) CoreGui/gethui могут быть
+-- недоступны — каждый вариант проверяется, при ошибке берётся следующий.
+Shared.GuiHost = {}
+do
+	-- Локальный алиас живёт только внутри блока: не тратим регистр основного чанка.
+	local GuiHost = Shared.GuiHost
+	local Players = game:GetService("Players")
+
+	function GuiHost.candidates()
+		local list = {}
+		local hidden = Shared.ExecutorCompat.gethui()
+		if hidden then
+			list[#list + 1] = hidden
+		end
+		local core = Shared.ExecutorCompat.coreGui()
+		if core and core ~= hidden then
+			list[#list + 1] = core
+		end
+		-- PlayerGui ищем сами: блок одинаково работает и в основном скрипте, и в ModuleScript.
+		local playerGui
+		local ok, player = pcall(function()
+			return Players.LocalPlayer
+		end)
+		if ok and player then
+			playerGui = player:FindFirstChildOfClass("PlayerGui")
+			if not playerGui then
+				local okWait, waited = pcall(function()
+					return player:WaitForChild("PlayerGui", 5)
+				end)
+				if okWait then
+					playerGui = waited
+				end
+			end
+		end
+		if playerGui then
+			list[#list + 1] = playerGui
+		end
+		return list
+	end
+
+	function GuiHost.destroyOld(names)
+		local seen = {}
+		for _, parent in ipairs(GuiHost.candidates()) do
+			if not seen[parent] then
+				seen[parent] = true
+				for _, name in ipairs(names) do
+					local child = parent:FindFirstChild(name)
+					while child do
+						pcall(function()
+							child:Destroy()
+						end)
+						child = parent:FindFirstChild(name)
+					end
+				end
+			end
+		end
+	end
+
+	function GuiHost.parent(gui)
+		for _, parent in ipairs(GuiHost.candidates()) do
+			local ok = pcall(function()
+				gui.Parent = parent
+			end)
+			if ok and gui.Parent == parent then
+				return parent
+			end
+		end
+		return nil
+	end
 end
+
+-- Чистим окна прошлых запусков во всех возможных родителях.
+Shared.GuiHost.destroyOld({ "MiniMenu", "AntiAFK", "Rice" })
 
 -- Убираем блюр, оставшийся от старых версий скрипта.
 local oldBlur = Lighting:FindFirstChild("MiniMenuBlur")
@@ -726,6 +1230,7 @@ screenGui.IgnoreGuiInset = true
 screenGui.DisplayOrder = 100
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Enabled = true
+Shared.ExecutorCompat.protectGui(screenGui)
 
 screenGui:SetAttribute("DeviceType", deviceType)
 screenGui:SetAttribute("ScreenWidth", math.floor(screenResolution.X))
@@ -736,6 +1241,171 @@ print(string.format(
 	math.floor(screenResolution.X),
 	math.floor(screenResolution.Y)
 ))
+
+-- ============================================================
+-- 4.0. Угловой таймер автофарма
+-- ============================================================
+-- Один общий накопитель на все автофармы (Главная, Legit Farm, Pulse Auto Farm
+-- вместе с MapFarm и 4 тумблера Role Farm). Не считает Anti AFK, Auto Prestige
+-- и Auto Open. Когда активен хотя бы один источник — бейдж виден и время идёт;
+-- когда выключены все — бейдж скрывается и таймер сбрасывается в 00:00.
+
+Shared.MigratedBridge.farmTimer = {}
+do
+	local FarmTimer = Shared.MigratedBridge.farmTimer
+	local sources = {}
+	local running = false
+	local elapsed = 0
+	local displaySeconds = -1
+	local lastClock = 0
+	local badge, timeLabel, badgeDot, badgeStroke
+
+	local function guiInset()
+		local ok, inset = pcall(function()
+			local topbar = GuiService.TopbarInset
+			if topbar and typeof(topbar) == "Rect" then
+				return Vector2.new(topbar.Min.X, topbar.Min.Y)
+			end
+		end)
+		if ok and inset then
+			return inset
+		end
+		local ok2, topLeft = pcall(function()
+			return GuiService:GetGuiInset()
+		end)
+		if ok2 and typeof(topLeft) == "Vector2" then
+			return topLeft
+		end
+		return Vector2.new(0, 0)
+	end
+
+	local function formatTime(total)
+		local seconds = math.max(0, math.floor(total))
+		local hours = math.floor(seconds / 3600)
+		local minutes = math.floor((seconds % 3600) / 60)
+		local secs = seconds % 60
+		if hours > 0 then
+			return string.format("%d:%02d:%02d", hours, minutes, secs)
+		end
+		return string.format("%02d:%02d", minutes, secs)
+	end
+
+	do
+		local inset = guiInset()
+		badge = UI.newFrame({
+			Name = "FarmTimer",
+			AnchorPoint = Vector2.new(0, 0),
+			Position = UDim2.fromOffset(12 + inset.X, 12 + inset.Y),
+			Size = UDim2.fromOffset(104, 30),
+			BackgroundColor3 = Color3.fromRGB(14, 19, 38),
+			BackgroundTransparency = 0.06,
+			Visible = false,
+			ZIndex = 40,
+			Parent = screenGui,
+		})
+		UI.corner(badge, 15)
+		badgeStroke = UI.stroke(badge, currentAccent, 0.35, 1)
+		badgeDot = UI.newFrame({
+			Name = "Dot",
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 12, 0.5, 0),
+			Size = UDim2.fromOffset(7, 7),
+			BackgroundColor3 = currentAccent,
+			ZIndex = 41,
+			Parent = badge,
+		})
+		UI.corner(badgeDot, UDim.new(1, 0))
+		timeLabel = UI.newLabel({
+			Name = "Time",
+			Position = UDim2.fromOffset(26, 0),
+			Size = UDim2.new(1, -34, 1, 0),
+			Text = "00:00",
+			Font = Enum.Font.GothamBold,
+			TextSize = 13,
+			TextColor3 = COLORS.text,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			ZIndex = 41,
+			Parent = badge,
+		})
+	end
+
+	local function refreshSources()
+		local any = false
+		for _, active in pairs(sources) do
+			if active then
+				any = true
+				break
+			end
+		end
+		if any and not running then
+			running = true
+			elapsed = 0
+			displaySeconds = 0
+			lastClock = os.clock()
+			timeLabel.Text = "00:00"
+			badge.Visible = true
+		elseif not any and running then
+			running = false
+			elapsed = 0
+			displaySeconds = -1
+			timeLabel.Text = "00:00"
+			badge.Visible = false
+		end
+	end
+
+	-- Обновление времени: реальный dt с Heartbeat, без ручной накрутки.
+	RunService.Heartbeat:Connect(function(stepDt)
+		if not running then
+			return
+		end
+		local now = os.clock()
+		local dt = tonumber(stepDt) or 0
+		if dt <= 0 or dt > 1 then
+			dt = math.max(0, now - lastClock)
+		end
+		lastClock = now
+		elapsed += dt
+		local seconds = math.floor(elapsed)
+		if seconds ~= displaySeconds then
+			displaySeconds = seconds
+			timeLabel.Text = formatTime(elapsed)
+		end
+	end)
+
+	function FarmTimer.set(source, active)
+		if type(source) ~= "string" or source == "" then
+			return
+		end
+		local value = active == true
+		if value then
+			sources[source] = true
+		else
+			sources[source] = nil
+		end
+		refreshSources()
+	end
+
+	function FarmTimer.isActive(source)
+		if source ~= nil then
+			return sources[source] == true
+		end
+		return running
+	end
+
+	function FarmTimer.elapsed()
+		return elapsed
+	end
+
+	function FarmTimer.format(total)
+		return formatTime(total)
+	end
+
+	-- Для перекраски из applyTheme.
+	FarmTimer.badge = badge
+	FarmTimer.badgeDot = badgeDot
+	FarmTimer.badgeStroke = badgeStroke
+	FarmTimer.timeLabel = timeLabel
+end
 
 -- Прозрачный фон (закрывает меню только чистый клик/тап по нему).
 -- Frame, а не TextButton: кнопка перехватывает нажатия мыши даже при Active = false,
@@ -753,7 +1423,7 @@ backdrop.ZIndex = 10
 backdrop.Parent = screenGui
 
 -- Корень панели: двигается и масштабируется целиком
-local panelRoot = newFrame({
+local panelRoot = UI.newFrame({
 	Name = "PanelRoot",
 	Size = UDim2.fromOffset(PANEL_W, PANEL_H),
 	AnchorPoint = Vector2.new(0.5, 0.5),
@@ -768,7 +1438,7 @@ panelScale.Scale = 0.92
 panelScale.Parent = panelRoot
 
 local function makeGlow(name, extraX, extraY, radius, transparency, zIndex)
-	local glow = newFrame({
+	local glow = UI.newFrame({
 		Name = name,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -778,11 +1448,11 @@ local function makeGlow(name, extraX, extraY, radius, transparency, zIndex)
 		ZIndex = zIndex,
 		Parent = panelRoot,
 	})
-	corner(glow, radius)
+	UI.corner(glow, radius)
 	return glow
 end
 
-local shadow = newFrame({
+local shadow = UI.newFrame({
 	Name = "Shadow",
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.new(0.5, 0, 0.5, 14),
@@ -792,14 +1462,14 @@ local shadow = newFrame({
 	ZIndex = 0,
 	Parent = panelRoot,
 })
-corner(shadow, 26)
+UI.corner(shadow, 26)
 
 local glowFar = makeGlow("GlowFar", 64, 64, 40, 0.965, 1)
 local glowMid = makeGlow("GlowMid", 32, 38, 32, 0.94, 2)
 local glowNear = makeGlow("GlowNear", 12, 14, 27, 0.90, 3)
 
 -- Стеклянная поверхность панели
-local surface = newFrame({
+local surface = UI.newFrame({
 	Name = "Surface",
 	Size = UDim2.fromScale(1, 1),
 	BackgroundColor3 = COLORS.white,
@@ -808,10 +1478,10 @@ local surface = newFrame({
 	ZIndex = 4,
 	Parent = panelRoot,
 })
-corner(surface, 24)
-addGradient(
+UI.corner(surface, 24)
+Shared.MigratedBridge.surfaceGradient = UI.addGradient(
 	surface,
-	colorSequence({
+	UI.colorSequence({
 		{ 0, Color3.fromRGB(27, 36, 64) },
 		{ 0.55, Color3.fromRGB(14, 19, 38) },
 		{ 1, Color3.fromRGB(9, 12, 23) },
@@ -819,10 +1489,10 @@ addGradient(
 	{ { 0, 0.03 }, { 0.55, 0.07 }, { 1, 0.13 } },
 	115
 )
-stroke(surface, COLORS.white, 0.88, 1)
+UI.stroke(surface, COLORS.white, 0.88, 1)
 
 -- Заголовок: логотип
-local brandMark = newFrame({
+local brandMark = UI.newFrame({
 	Name = "BrandMark",
 	Position = UDim2.fromOffset(24, 21),
 	Size = UDim2.fromOffset(36, 36),
@@ -831,76 +1501,83 @@ local brandMark = newFrame({
 	ZIndex = 2,
 	Parent = surface,
 })
-corner(brandMark, 11)
-stroke(brandMark, COLORS.white, 0.85, 1)
+UI.corner(brandMark, 11)
+UI.stroke(brandMark, COLORS.white, 0.85, 1)
 
-local brandSheen = newFrame({
+local brandSheen = UI.newFrame({
 	Name = "Sheen",
 	Size = UDim2.fromScale(1, 1),
 	BackgroundColor3 = COLORS.white,
 	ZIndex = 4,
 	Parent = brandMark,
 })
-corner(brandSheen, 11)
-addGradient(brandSheen, ColorSequence.new(COLORS.white), { { 0, 0.72 }, { 0.55, 0.97 }, { 1, 1 } }, 90)
+UI.corner(brandSheen, 11)
+UI.addGradient(brandSheen, ColorSequence.new(COLORS.white), { { 0, 0.72 }, { 0.55, 0.97 }, { 1, 1 } }, 90)
 
-local brandDots = {}
-for i = 0, 3 do
-	local col = i % 2
-	local row = math.floor(i / 2)
-	local dot = newFrame({
-		Name = "Dot" .. i,
-		Position = UDim2.fromOffset(10 + col * 10, 10 + row * 10),
-		Size = UDim2.fromOffset(6, 6),
-		BackgroundColor3 = currentContrast,
-		ZIndex = 3,
-		Parent = brandMark,
-	})
-	corner(dot, 2)
-	table.insert(brandDots, dot)
-end
-
--- Логотип в шапке: берём картинку с диска. getcustomasset у исполнителей
--- обычно видит только свою рабочую папку, поэтому файл сначала копируем
--- туда через readfile/writefile, а если API нет — остаются старые точки.
+-- Логотип в шапке: чёрный квадрат с белой «L» (get_preview_url.jpg) встроен
+-- в скрипт как base64. При первом запуске файл пишется в рабочую папку
+-- исполнителя (MiniMenu/logo.jpg), затем getcustomasset возвращает ассет.
+-- Если файловых API или getcustomasset нет — рисуем запасной чёрный квадрат с «L».
 do
-	local logoSource = "C:\\Users\\alexg\\Desktop\\Мои аватарки\\1666802304_1-zefirka-club-p-fioletovie-avatarki-dlya-stima-3.png"
-	local logoFile = "LonelinessLogo.png"
+	local BRAND_LOGO_BASE64 = [=[/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAQABAADAREAAhEBAxEB/8QAHAABAQEBAQEBAQEAAAAAAAAAAAECCQYHAwUI/8QASBABAAECAwQFCAYIBAQHAAAAAAERQQMGIQIHCDEEdZWy0gUWFzhWscHREhUyN1FlGCcoRlVXhbM2QmGBR1KhoiIlRXGRlKP/xAAWAQEBAQAAAAAAAAAAAAAAAAAAAgH/xAAbEQEBAQEBAAMAAAAAAAAAAAAAARECEjJBQv/aAAwDAQACEQMRAD8A/wAaCQUAAyC0BQBINBoCUBQSgFAUYDQASACgSDUoNUSAyKWgFAKAoAAkAAAAGgwFAJQFGAxKCjQCgKAAAAJBoMABoMBSaAoAkAFAwGpQFAAABNAKAokFAkGgAAJQaoAkGgAAwAFAAkAGgwGgAAwGgwAAAAGg1NAKAokAABKClGAwABKCigFAUAASAAADQayDQAAAAAAAAAAAAAAAAAAAAJUFGA0AEgoAAAAAAAAAAAAAAAAAAAABNAUSACgAAASCgEoCgAAAAACQAUAAAAAAACQUAAADAAaAAAAAlAUASCgAAAAAAAAAAAAAAASlBSgAAAAAAAAAAAACQUCQEoKUAAAAAAAASCgAAAAAAAAAAAAAAE0BQAAAABIKAAASgKCUA0BQAAAATQFAEgoAAAAAAAAAAAoJABQAJBQAJABQAAAAAAAACWkFAAAABKAtBIKAABKUFKJBQCUBRINBoJABQAAAAAACWkFAAAAAoAJTQUaAokFAAAkAAAAoAKAAAAAAASwKAJBQAAAAACaAoAAAAAAAAAAAkFAAAkFAzAaAAAAAAAAAAAAAACQUACUsKUAEqCiQAUAAAAAAACQUAAAACQUAACQAUAlpBRIAKBIANwGAoAEgAAoAAABKAoAAAkFAAAAAAAAAAAAAAAwGgAkAkUAAAAlAKAagoAAAkFAkFAAAAAAAAAAAAAAkFAAAAAAAAAAAAAAkAAAFAAkFAAAAkAFAAAAkAFAAAAkFAAkFAAAAAkAAFAAAAAAkFAAAAAAAAAAAAkAAFAkFAAAAkAFAAAAAAJYFAAAAABKAoAAAAkAFAAAAAFYAAABLAoAAAJoCgAAAAAAAAAAAAAAAAAAAAAAAAAACQAUAAAAAAAAAAlgUAASCgAAAAAAAAAAAAAASCgAAAAAASCgAASCgSAAACgASCgSCgAAASCgASAlhSgAACQAUAAAAAAAAAAAACUsKUAASACgAAAAAAAAAAAAAAEtIKAAAAAJBQJBQJBQCWkFAAEgoAAAAEgMigGgBIAKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAZBoAAAASAAAAACgSCgAAASAACgAAAAAAAASAACgSACgEtIKAAAAAAAAAAAAAAJBQAAAAAAJBQAAAAAAAAAAAAAAAAAAAJBQAAAAAAAAAAAAJAABQAAAAAAAAAAAAAAAAAAAAAAAAAACaAoAAAAAAkFAAAlNBSgCQUCQUAAAAAAAACQUAACQAAUAAAAAAAAAAACQUDMBgKSwKAAAAAAAAAAJABQAAJBQJABQAAAAAAAAJBQAAAJAZFNAACQUAAAACQAAUCQAAUAAACQAUAACQUAAAAAAAAAAACQAUAAAAAACQAAUAAACQAAUyDQAAAAAAkAAFAAAkFAAkFAAAAAAAAAAAAAAAAJYFAAAAAAAAAAEgoAAAAAAEgAoAAAAAAAAAAAAEgAoAAAAAAAAEgAMimhIKAAAAAAAAAAAAAAAAAAAAAAAAAAAAABIKAAABIKAAAABIKAAAAAAAAABIKAAAAAAAABICXFKAAAAAJBQAAAAAMSw1QAZBoAAAAAAAAAAAAAYDAUAAAAAACQUAACQUAAACQAUACQAAUCQAAAUACQAAUAAAAAAAAAACQAAUCQUAAACQUAAAACWRTQkAFAAAkFAAAAAkFAAAAAAAAAAAAkFAAkFAAAAAAAAAAAAAJQFAAAEgJYUoAAAAAAAAAAAAAAAAAAAxLDVAAAAEgoAAAAAEgAoAEgoEgoAAAAAAAAEgoAAAAAAAEgJYUoAkABKilAAEgAoAAEgoEgoAAAEgAAoAAAAAEgoAABLSCjAaAACQAUAAAyDQyA0AAEg0GgAAAAAAAkFJUC0goAkABLClAAAAAAAAAAAAAAEgAAoAAAAAAAAAAAAEgAAoAAAAAEgAAAoAAAAAEgoAAAAAAAAAEgoEgAoAAAAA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gAAAAAoAEgA2AwABLCiwKAAAAJABQJAAKgAAAugIAKBIAAABQUAugk0FIJAAAXQEFAkBdAQAUAugIAC6AaAgkFAkGgwAAAAABdBSCSkCgAF0EoAAAKABIAAKBKaCmtAQSAAAADQYUgUuglAAAAABQJAAAAAAAAAAAAAABQJAABQAAJAAAAABQJBQAJAAABQAAJSwpQAXQSgoEgoAAEgAAAAAAAoAAAAAAAAAAAAAAAAAEgAoEgAoEgoAAEgAAAAAAAAAAAoAAEgAAAoAEgAoEgAAoEgAAAAAAAoAEgAAALoKQAASAAAAAACgSAAAAAAAAAAAAAAAACgSACgSACkoCiQAAUAAAAAAAAAAAAAAAAAAAAAAACQUAAAAAAAAAAAAAAAAAAAAAAAAAAugIAAAAAAAAAAC0EoKAAAAAAAAAAAAAAAAAAAAKSAAAAAAAAABFwAAAAABIKAAAAABIBQUAAAAAAAAAAAACQAUAASAAAAAAAAAAAAAAAAAAAAAAABUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAASACgAAAASugpAAAAAAAAAAAAAIuAC6AaAgAFQAAAAAXQEABdAQAAAF0ApAIACxyBAAJAAAAAAAEgoAAAAAAAABdAQSACgAAF0AqJQUAACQAUAAAAAAAAuzIGgIAAAAAAAAAAAAC6AgLNAQAAF0BAAAAAXQEBdANAQF0BAAAAAAAXQEAAB/9k=]=]
+	local BRAND_LOGO_BYTES = 19493
 
-	local function resolveBrandLogo()
-		local getAsset
-		if type(getcustomasset) == "function" then
-			getAsset = getcustomasset
-		elseif type(getgenv) == "function" then
-			local ok, env = pcall(getgenv)
-			if ok and type(env) == "table" and type(env.getcustomasset) == "function" then
-				getAsset = env.getcustomasset
-			end
-		end
-		if type(getAsset) ~= "function" then
-			return nil
-		end
-
-		local ok, asset = pcall(getAsset, logoSource)
-		if ok and type(asset) == "string" and #asset > 0 then
-			return asset
-		end
-
-		if type(isfile) == "function"
-			and type(readfile) == "function"
-			and type(writefile) == "function" then
-			local okRead, bytes = pcall(readfile, logoSource)
-			if okRead and type(bytes) == "string" and #bytes > 0 then
-				pcall(writefile, logoFile, bytes)
-				ok, asset = pcall(getAsset, logoFile)
-				if ok and type(asset) == "string" and #asset > 0 then
-					return asset
-				end
-			end
-		end
-
+	local function decodeBase64(input)
+	if type(input) ~= "string" or #input == 0 then
 		return nil
 	end
+	local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	local lookup = {}
+	for index = 1, #alphabet do
+		lookup[string.byte(alphabet, index)] = index - 1
+	end
+	local output = {}
+	local length = 0
+	local accumulator = 0
+	local bits = 0
+	for index = 1, #input do
+		local value = lookup[string.byte(input, index)]
+		if value ~= nil then
+			-- Чистая арифметика без битовых операторов: работает в любой Luau.
+			accumulator = accumulator * 64 + value
+			bits += 6
+			while bits >= 8 do
+				bits -= 8
+				local power = 2 ^ bits
+				local byte = math.floor(accumulator / power)
+				accumulator -= byte * power
+				length += 1
+				output[length] = string.char(byte)
+			end
+		end
+	end
+	return table.concat(output, "", 1, length)
+end
+
+	local brandFallback = UI.newFrame({
+		Name = "LogoFallback",
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.fromRGB(5, 5, 6),
+		ZIndex = 3,
+		Visible = true,
+		Parent = brandMark,
+	})
+	UI.corner(brandFallback, 11)
+	UI.newLabel({
+		Name = "Letter",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.47),
+		Size = UDim2.fromScale(1, 1),
+		Text = "L",
+		Font = Enum.Font.GothamBlack,
+		TextSize = 22,
+		TextColor3 = Color3.fromRGB(255, 255, 255),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		ZIndex = 4,
+		Parent = brandFallback,
+	})
 
 	local brandImage = Instance.new("ImageLabel")
 	brandImage.Name = "Logo"
@@ -913,19 +1590,40 @@ do
 	brandImage.Image = ""
 	brandImage.Visible = false
 	brandImage.Parent = brandMark
-	corner(brandImage, 11)
+	UI.corner(brandImage, 11)
+
+	local function resolveBrandLogo()
+		if not Shared.ExecutorCompat.hasCustomAsset() or not Shared.ExecutorCompat.hasFileApi() then
+			return nil
+		end
+		local folder = "MiniMenu"
+		local logoFile = folder .. "/logo.jpg"
+		local existing = nil
+		if Shared.ExecutorCompat.isfile(logoFile) then
+			existing = Shared.ExecutorCompat.readfile(logoFile)
+		end
+		if type(existing) ~= "string" or #existing ~= BRAND_LOGO_BYTES then
+			local bytes = decodeBase64(BRAND_LOGO_BASE64)
+			if type(bytes) ~= "string" or #bytes ~= BRAND_LOGO_BYTES then
+				return nil
+			end
+			Shared.ExecutorCompat.ensureFolder(folder)
+			if not Shared.ExecutorCompat.writefile(logoFile, bytes) then
+				return nil
+			end
+		end
+		return Shared.ExecutorCompat.getcustomasset(logoFile)
+	end
 
 	local brandLogoAsset = resolveBrandLogo()
 	if brandLogoAsset then
 		brandImage.Image = brandLogoAsset
 		brandImage.Visible = true
-		for _, dot in ipairs(brandDots) do
-			dot.Visible = false
-		end
+		brandFallback.Visible = false
 	end
 end
 
-local titleLabel = newLabel({
+local titleLabel = UI.newLabel({
 	Name = "Title",
 	Position = UDim2.fromOffset(72, 19),
 	Size = UDim2.fromOffset(300, 24),
@@ -936,18 +1634,18 @@ local titleLabel = newLabel({
 	Parent = surface,
 })
 
-local subtitleLabel = newLabel({
+local subtitleLabel = UI.newLabel({
 	Name = "Subtitle",
 	Position = UDim2.fromOffset(73, 43),
 	Size = UDim2.fromOffset(220, 14),
-	Text = "Updated 29.12.26",
+	Text = "Updated 31.12.26",
 	Font = Enum.Font.GothamMedium,
 	TextSize = 10,
 	TextColor3 = COLORS.textFaint,
 	Parent = surface,
 })
 
-local statusLabel = newLabel({
+local statusLabel = UI.newLabel({
 	Name = "Status",
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, -72, 0, 29),
@@ -962,7 +1660,7 @@ local statusLabel = newLabel({
 })
 
 -- Кнопка закрытия
-local closeButton = newButton({
+local closeButton = UI.newButton({
 	Name = "CloseButton",
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, -24, 0, 22),
@@ -972,10 +1670,10 @@ local closeButton = newButton({
 	Parent = surface,
 	ZIndex = 3,
 })
-corner(closeButton, 10)
-stroke(closeButton, COLORS.white, 0.92, 1)
+UI.corner(closeButton, 10)
+UI.stroke(closeButton, COLORS.white, 0.92, 1)
 
-local closeIcon = newFrame({
+local closeIcon = UI.newFrame({
 	Name = "Icon",
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
@@ -983,7 +1681,7 @@ local closeIcon = newFrame({
 	Parent = closeButton,
 })
 for _, angle in ipairs({ 45, -45 }) do
-	local bar = newFrame({
+	local bar = UI.newFrame({
 		Name = "Bar",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -992,12 +1690,12 @@ for _, angle in ipairs({ 45, -45 }) do
 		Rotation = angle,
 		Parent = closeIcon,
 	})
-	corner(bar, 1)
+	UI.corner(bar, 1)
 end
 
 -- Зона перетаскивания панели: вся поверхность панели ниже интерактивных элементов по ZIndex,
 -- поэтому панель можно тащить за заголовок и любые свободные места, а кнопки/вкладки/ползунки остаются кликабельными.
-local dragArea = newFrame({
+local dragArea = UI.newFrame({
 	Name = "DragArea",
 	Position = UDim2.fromOffset(0, 0),
 	Size = UDim2.fromScale(1, 1),
@@ -1007,7 +1705,7 @@ local dragArea = newFrame({
 })
 
 -- Панель вкладок
-local tabBar = newFrame({
+local tabBar = UI.newFrame({
 	Name = "TabBar",
 	Position = UDim2.fromOffset(PANEL_PADDING, TAB_TOP),
 	Size = UDim2.fromOffset(TAB_W, TAB_H),
@@ -1016,10 +1714,10 @@ local tabBar = newFrame({
 	ZIndex = 2,
 	Parent = surface,
 })
-corner(tabBar, 14)
-stroke(tabBar, COLORS.white, 0.93, 1)
+UI.corner(tabBar, 14)
+UI.stroke(tabBar, COLORS.white, 0.93, 1)
 
-local tabPill = newFrame({
+local tabPill = UI.newFrame({
 	Name = "Pill",
 	Position = UDim2.fromOffset(TAB_PAD, TAB_PAD),
 	Size = UDim2.new(0, TAB_SLOT_W, 0, TAB_H - TAB_PAD * 2),
@@ -1028,28 +1726,29 @@ local tabPill = newFrame({
 	ZIndex = 1,
 	Parent = tabBar,
 })
-corner(tabPill, 11)
-stroke(tabPill, COLORS.white, 0.86, 1)
+UI.corner(tabPill, 11)
+UI.stroke(tabPill, COLORS.white, 0.86, 1)
 
-local tabPillSheen = newFrame({
+local tabPillSheen = UI.newFrame({
 	Name = "Sheen",
 	Size = UDim2.fromScale(1, 1),
 	BackgroundColor3 = COLORS.white,
 	ZIndex = 1,
 	Parent = tabPill,
 })
-corner(tabPillSheen, 11)
-addGradient(tabPillSheen, ColorSequence.new(COLORS.white), { { 0, 0.80 }, { 0.55, 0.96 }, { 1, 1 } }, 90)
+UI.corner(tabPillSheen, 11)
+UI.addGradient(tabPillSheen, ColorSequence.new(COLORS.white), { { 0, 0.80 }, { 0.55, 0.96 }, { 1, 1 } }, 90)
 
 local tabs = {}
 for index, tabName in ipairs(TAB_ORDER) do
-	local tabButton = newButton({
+	local tabButton = UI.newButton({
 		Name = tabName .. "Tab",
 		Position = UDim2.fromOffset(TAB_PAD + (index - 1) * TAB_SLOT_W, TAB_PAD),
 		Size = UDim2.new(0, TAB_SLOT_W, 0, TAB_H - TAB_PAD * 2),
 		Text = "",
 		Font = Enum.Font.GothamBold,
-		TextScaled = true, -- автоподгонка под узкий слот (84 px)
+		TextScaled = true, -- автоподгонка под узкий слот (72 px)
+		TextWrapped = true, -- «New AutoFarm BETA» переносится в две строки
 		TextSize = 13,
 		TextColor3 = if index == 1 then currentContrast else COLORS.tabIdle,
 		Parent = tabBar,
@@ -1063,7 +1762,7 @@ for index, tabName in ipairs(TAB_ORDER) do
 end
 
 -- Контентная область и страницы вкладок
-local contentArea = newFrame({
+local contentArea = UI.newFrame({
 	Name = "Content",
 	Position = UDim2.fromOffset(PANEL_PADDING, CONTENT_TOP),
 	Size = UDim2.fromOffset(CONTENT_W, CONTENT_H),
@@ -1091,7 +1790,7 @@ end
 local settingsPage = pages.settings
 
 -- --- Секция «Цвет меню» ---
-local colorTitle = newLabel({
+local colorTitle = UI.newLabel({
 	Name = "ColorTitle",
 	Position = UDim2.fromOffset(0, 0),
 	Size = UDim2.fromOffset(280, 20),
@@ -1102,7 +1801,7 @@ local colorTitle = newLabel({
 	Parent = settingsPage,
 })
 
-local colorHint = newLabel({
+local colorHint = UI.newLabel({
 	Name = "ColorHint",
 	Position = UDim2.fromOffset(0, 22),
 	Size = UDim2.fromOffset(480, 15),
@@ -1119,7 +1818,7 @@ for i, hex in ipairs(Shared.PRESETS) do
 	local swatchColor = Shared.hexToColor3(normalized)
 	local swatchContrast = Shared.getContrastTextColor(swatchColor)
 
-	local swatchButton = newButton({
+	local swatchButton = UI.newButton({
 		Name = "Preset" .. i,
 		Position = UDim2.fromOffset((i - 1) * 42, 45),
 		Size = UDim2.fromOffset(32, 32),
@@ -1127,10 +1826,10 @@ for i, hex in ipairs(Shared.PRESETS) do
 		BackgroundTransparency = 1,
 		Parent = settingsPage,
 	})
-	corner(swatchButton, 11)
-	local swatchRing = stroke(swatchButton, COLORS.white, 1, 2)
+	UI.corner(swatchButton, 11)
+	local swatchRing = UI.stroke(swatchButton, COLORS.white, 1, 2)
 
-	local swatchFill = newFrame({
+	local swatchFill = UI.newFrame({
 		Name = "Fill",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -1139,11 +1838,11 @@ for i, hex in ipairs(Shared.PRESETS) do
 		BackgroundTransparency = 0,
 		Parent = swatchButton,
 	})
-	corner(swatchFill, 8)
-	stroke(swatchFill, COLORS.white, 0.82, 1)
+	UI.corner(swatchFill, 8)
+	UI.stroke(swatchFill, COLORS.white, 0.82, 1)
 
 	-- Галочка нарисована двумя полосками, чтобы не зависеть от шрифтовых символов.
-	local check = newFrame({
+	local check = UI.newFrame({
 		Name = "Check",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -1151,7 +1850,7 @@ for i, hex in ipairs(Shared.PRESETS) do
 		Visible = false,
 		Parent = swatchFill,
 	})
-	local checkShort = newFrame({
+	local checkShort = UI.newFrame({
 		Name = "Short",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromOffset(5, 9),
@@ -1160,8 +1859,8 @@ for i, hex in ipairs(Shared.PRESETS) do
 		Rotation = 45,
 		Parent = check,
 	})
-	corner(checkShort, 1)
-	local checkLong = newFrame({
+	UI.corner(checkShort, 1)
+	local checkLong = UI.newFrame({
 		Name = "Long",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromOffset(9.5, 7.5),
@@ -1170,7 +1869,7 @@ for i, hex in ipairs(Shared.PRESETS) do
 		Rotation = -45,
 		Parent = check,
 	})
-	corner(checkLong, 1)
+	UI.corner(checkLong, 1)
 
 	table.insert(swatches, {
 		button = swatchButton,
@@ -1183,7 +1882,7 @@ for i, hex in ipairs(Shared.PRESETS) do
 	})
 end
 
-local customLabel = newLabel({
+local customLabel = UI.newLabel({
 	Name = "CustomLabel",
 	Position = UDim2.fromOffset(0, 88),
 	Size = UDim2.fromOffset(250, 18),
@@ -1194,7 +1893,7 @@ local customLabel = newLabel({
 	Parent = settingsPage,
 })
 
-local hexLabel = newLabel({
+local hexLabel = UI.newLabel({
 	Name = "HexLabel",
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, 0, 0, 88),
@@ -1216,14 +1915,14 @@ local sliderDefs = {
 }
 
 for _, def in ipairs(sliderDefs) do
-	local row = newFrame({
+	local row = UI.newFrame({
 		Name = "Row_" .. def.key,
 		Position = UDim2.fromOffset(0, 111 + def.row * 31),
 		Size = UDim2.fromOffset(CONTENT_W, 24),
 		Parent = settingsPage,
 	})
 
-	local label = newLabel({
+	local label = UI.newLabel({
 		Name = "Label",
 		Position = UDim2.fromOffset(0, 0),
 		Size = UDim2.fromOffset(98, 24),
@@ -1234,7 +1933,7 @@ for _, def in ipairs(sliderDefs) do
 		Parent = row,
 	})
 
-	local hit = newButton({
+	local hit = UI.newButton({
 		Name = "Track",
 		Position = UDim2.fromOffset(TRACK_X, 0),
 		Size = UDim2.fromOffset(TRACK_W, 24),
@@ -1244,7 +1943,7 @@ for _, def in ipairs(sliderDefs) do
 
 	-- Дорожка уже зоны нажатия на SLIDER_PAD с каждой стороны:
 	-- центр ползунка ходит ровно от левого края дорожки до правого.
-	local rail = newFrame({
+	local rail = UI.newFrame({
 		Name = "Rail",
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.new(0, SLIDER_PAD, 0.5, 0),
@@ -1253,8 +1952,8 @@ for _, def in ipairs(sliderDefs) do
 		BackgroundTransparency = 0,
 		Parent = hit,
 	})
-	corner(rail, UDim.new(1, 0))
-	stroke(rail, COLORS.white, 0.84, 1)
+	UI.corner(rail, UDim.new(1, 0))
+	UI.stroke(rail, COLORS.white, 0.84, 1)
 
 	local railGradient = Instance.new("UIGradient")
 	railGradient.Rotation = 0
@@ -1265,7 +1964,7 @@ for _, def in ipairs(sliderDefs) do
 	end
 	railGradient.Parent = rail
 
-	local handle = newFrame({
+	local handle = UI.newFrame({
 		Name = "Handle",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0, SLIDER_PAD, 0.5, 0),
@@ -1274,14 +1973,14 @@ for _, def in ipairs(sliderDefs) do
 		Parent = hit,
 		ZIndex = 2,
 	})
-	corner(handle, UDim.new(1, 0))
-	local handleStroke = stroke(handle, currentAccentText, 0, 3)
+	UI.corner(handle, UDim.new(1, 0))
+	local handleStroke = UI.stroke(handle, currentAccentText, 0, 3)
 
 	local handleScale = Instance.new("UIScale")
 	handleScale.Scale = 1
 	handleScale.Parent = handle
 
-	local valueLabel = newLabel({
+	local valueLabel = UI.newLabel({
 		Name = "Value",
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 0),
@@ -1308,7 +2007,7 @@ for _, def in ipairs(sliderDefs) do
 	}
 end
 
-local divider = newFrame({
+local divider = UI.newFrame({
 	Name = "Divider",
 	Position = UDim2.fromOffset(0, 210),
 	Size = UDim2.fromOffset(CONTENT_W, 1),
@@ -1318,7 +2017,7 @@ local divider = newFrame({
 })
 
 -- --- Секция «Язык» ---
-local languageTitle = newLabel({
+local languageTitle = UI.newLabel({
 	Name = "LanguageTitle",
 	Position = UDim2.fromOffset(0, 222),
 	Size = UDim2.fromOffset(280, 20),
@@ -1329,7 +2028,7 @@ local languageTitle = newLabel({
 	Parent = settingsPage,
 })
 
-local languageHint = newLabel({
+local languageHint = UI.newLabel({
 	Name = "LanguageHint",
 	Position = UDim2.fromOffset(0, 244),
 	Size = UDim2.fromOffset(480, 15),
@@ -1340,7 +2039,7 @@ local languageHint = newLabel({
 	Parent = settingsPage,
 })
 
-local langBar = newFrame({
+local langBar = UI.newFrame({
 	Name = "LanguageBar",
 	Position = UDim2.fromOffset(0, 269),
 	Size = UDim2.fromOffset(CONTENT_W, 42),
@@ -1348,8 +2047,8 @@ local langBar = newFrame({
 	BackgroundTransparency = 0.945,
 	Parent = settingsPage,
 })
-corner(langBar, 13)
-stroke(langBar, COLORS.white, 0.93, 1)
+UI.corner(langBar, 13)
+UI.stroke(langBar, COLORS.white, 0.93, 1)
 
 local initialLangIndex = 1
 for i, option in ipairs(Shared.LANGUAGE_OPTIONS) do
@@ -1359,7 +2058,7 @@ for i, option in ipairs(Shared.LANGUAGE_OPTIONS) do
 	end
 end
 
-local langPill = newFrame({
+local langPill = UI.newFrame({
 	Name = "Pill",
 	Position = UDim2.fromOffset(LANG_PAD + (initialLangIndex - 1) * LANG_SLOT_W, LANG_PAD),
 	Size = UDim2.new(0, LANG_SLOT_W, 0, 34),
@@ -1367,21 +2066,21 @@ local langPill = newFrame({
 	ClipsDescendants = true,
 	Parent = langBar,
 })
-corner(langPill, 10)
-stroke(langPill, COLORS.white, 0.86, 1)
+UI.corner(langPill, 10)
+UI.stroke(langPill, COLORS.white, 0.86, 1)
 
-local langPillSheen = newFrame({
+local langPillSheen = UI.newFrame({
 	Name = "Sheen",
 	Size = UDim2.fromScale(1, 1),
 	BackgroundColor3 = COLORS.white,
 	Parent = langPill,
 })
-corner(langPillSheen, 10)
-addGradient(langPillSheen, ColorSequence.new(COLORS.white), { { 0, 0.80 }, { 0.55, 0.96 }, { 1, 1 } }, 90)
+UI.corner(langPillSheen, 10)
+UI.addGradient(langPillSheen, ColorSequence.new(COLORS.white), { { 0, 0.80 }, { 0.55, 0.96 }, { 1, 1 } }, 90)
 
 local langButtons = {}
 for i, option in ipairs(Shared.LANGUAGE_OPTIONS) do
-	local langButton = newButton({
+	local langButton = UI.newButton({
 		Name = "Lang_" .. option.code,
 		Position = UDim2.fromOffset(LANG_PAD + (i - 1) * LANG_SLOT_W, LANG_PAD),
 		Size = UDim2.new(0, LANG_SLOT_W, 0, 34),
@@ -1396,7 +2095,7 @@ for i, option in ipairs(Shared.LANGUAGE_OPTIONS) do
 end
 
 -- --- Ручка изменения размера панели (правый нижний угол) ---
-local resizeHandle = newFrame({
+local resizeHandle = UI.newFrame({
 	Name = "ResizeHandle",
 	AnchorPoint = Vector2.new(1, 1),
 	Position = UDim2.new(1, -5, 1, -5),
@@ -1407,11 +2106,11 @@ local resizeHandle = newFrame({
 	ZIndex = 20,
 	Parent = surface,
 })
-corner(resizeHandle, 8)
+UI.corner(resizeHandle, 8)
 
 local resizeDots = {}
 for i, offset in ipairs({ 20, 14, 8 }) do
-	local dot = newFrame({
+	local dot = UI.newFrame({
 		Name = "Dot" .. i,
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.new(1, -offset, 1, -offset),
@@ -1421,14 +2120,14 @@ for i, offset in ipairs({ 20, 14, 8 }) do
 		ZIndex = 2,
 		Parent = resizeHandle,
 	})
-	corner(dot, UDim.new(1, 0))
+	UI.corner(dot, UDim.new(1, 0))
 	resizeDots[i] = dot
 end
 
 local function setResizeHandleHover(hover)
-	tweenProp(resizeHandle, "BackgroundTransparency", if hover then 0.9 else 1, 0.16)
+	Tw.tween(resizeHandle, "BackgroundTransparency", if hover then 0.9 else 1, 0.16)
 	for _, dot in ipairs(resizeDots) do
-		tweenProp(dot, "BackgroundTransparency", if hover then 0.08 else 0.35, 0.16)
+		Tw.tween(dot, "BackgroundTransparency", if hover then 0.08 else 0.35, 0.16)
 	end
 end
 resizeHandle.MouseEnter:Connect(function()
@@ -1451,7 +2150,7 @@ local openPos = Vector2.new(
 )
 local openMoved = false
 
-local openRoot = newFrame({
+local openRoot = UI.newFrame({
 	Name = "OpenRoot",
 	AnchorPoint = Vector2.new(1, 1),
 	Position = UDim2.fromOffset(openPos.X, openPos.Y),
@@ -1485,7 +2184,7 @@ local openScale = Instance.new("UIScale")
 openScale.Scale = 1
 openScale.Parent = openRoot
 
-local openGlow = newFrame({
+local openGlow = UI.newFrame({
 	Name = "Glow",
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
@@ -1495,9 +2194,9 @@ local openGlow = newFrame({
 	ZIndex = 1,
 	Parent = openRoot,
 })
-corner(openGlow, 22)
+UI.corner(openGlow, 22)
 
-local openButton = newButton({
+local openButton = UI.newButton({
 	Name = "OpenButton",
 	Size = UDim2.fromScale(1, 1),
 	BackgroundColor3 = COLORS.white,
@@ -1505,11 +2204,11 @@ local openButton = newButton({
 	Parent = openRoot,
 	ZIndex = 2,
 })
-corner(openButton, 16)
-stroke(openButton, COLORS.white, 0.85, 1)
-addGradient(
+UI.corner(openButton, 16)
+UI.stroke(openButton, COLORS.white, 0.85, 1)
+Shared.MigratedBridge.openGradient = UI.addGradient(
 	openButton,
-	colorSequence({
+	UI.colorSequence({
 		{ 0, Color3.fromRGB(29, 39, 70) },
 		{ 1, Color3.fromRGB(12, 17, 32) },
 	}),
@@ -1520,7 +2219,7 @@ addGradient(
 local openIconX = if useKeyBadge then 18 else 22
 local openLabelX = if useKeyBadge then 46 else 50
 
-local openIcon = newFrame({
+local openIcon = UI.newFrame({
 	Name = "Icon",
 	Position = UDim2.fromOffset(openIconX, 0),
 	Size = UDim2.fromOffset(18, 48),
@@ -1534,18 +2233,18 @@ local openBarDefs = {
 	{ y = 29, w = 15 },
 }
 for i, barDef in ipairs(openBarDefs) do
-	local bar = newFrame({
+	local bar = UI.newFrame({
 		Name = "Bar" .. i,
 		Position = UDim2.fromOffset(0, barDef.y),
 		Size = UDim2.fromOffset(barDef.w, 3),
 		BackgroundColor3 = currentAccentText,
 		Parent = openIcon,
 	})
-	corner(bar, UDim.new(1, 0))
+	UI.corner(bar, UDim.new(1, 0))
 	table.insert(openIconBars, bar)
 end
 
-local openLabel = newLabel({
+local openLabel = UI.newLabel({
 	Name = "Label",
 	Position = UDim2.fromOffset(openLabelX, 0),
 	Size = UDim2.fromOffset(80, 48),
@@ -1557,7 +2256,7 @@ local openLabel = newLabel({
 })
 
 -- Полоска-прогресс удержания (появляется только при удержании пальцем)
-local openHoldTrack = newFrame({
+local openHoldTrack = UI.newFrame({
 	Name = "HoldTrack",
 	AnchorPoint = Vector2.new(0.5, 1),
 	Position = UDim2.new(0.5, 0, 1, -7),
@@ -1568,9 +2267,9 @@ local openHoldTrack = newFrame({
 	Parent = openButton,
 	ZIndex = 3,
 })
-corner(openHoldTrack, UDim.new(1, 0))
+UI.corner(openHoldTrack, UDim.new(1, 0))
 
-local openHoldFill = newFrame({
+local openHoldFill = UI.newFrame({
 	Name = "Fill",
 	Size = UDim2.new(0, 0, 1, 0),
 	BackgroundColor3 = currentAccentText,
@@ -1578,10 +2277,10 @@ local openHoldFill = newFrame({
 	Parent = openHoldTrack,
 	ZIndex = 3,
 })
-corner(openHoldFill, UDim.new(1, 0))
+UI.corner(openHoldFill, UDim.new(1, 0))
 
 if useKeyBadge then
-	local keyBadge = newFrame({
+	local keyBadge = UI.newFrame({
 		Name = "KeyBadge",
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -12, 0.5, 0),
@@ -1590,8 +2289,8 @@ if useKeyBadge then
 		BackgroundTransparency = 0.92,
 		Parent = openButton,
 	})
-	corner(keyBadge, 7)
-	newLabel({
+	UI.corner(keyBadge, 7)
+	UI.newLabel({
 		Name = "KeyLabel",
 		Size = UDim2.fromScale(1, 1),
 		Text = "LCtrl",
@@ -1607,9 +2306,11 @@ end
 -- 4.1. Пасхалка: «ошибка» в углу экрана при частом открытии меню
 -- ============================================================
 
-local EGG_OPEN_THRESHOLD = 25 -- каждое 25-е открытие меню
-local EGG_VISIBLE_TIME = 8 -- сколько секунд висит «ошибка»
-local EGG_BODY_TEXT = "Бля а может хавтит дрочить эту ебанную кнопку далбаеб??"
+local EGG = {
+	OPEN_THRESHOLD = 25, -- каждое 25-е открытие меню
+	VISIBLE_TIME = 8, -- сколько секунд висит «ошибка»
+	BODY_TEXT = "Бля а может хавтит дрочить эту ебанную кнопку далбаеб??",
+}
 
 local EGG_COLORS = {
 	cardTop = Color3.fromRGB(52, 18, 26),
@@ -1622,7 +2323,7 @@ local EGG_COLORS = {
 	close = Color3.fromRGB(254, 202, 202),
 }
 
-local eggRoot = newFrame({
+local eggRoot = UI.newFrame({
 	Name = "EasterEggToast",
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, -20, 0, 16),
@@ -1634,19 +2335,19 @@ local eggRoot = newFrame({
 	ZIndex = 60,
 	Parent = screenGui,
 })
-corner(eggRoot, 14)
-addGradient(
+UI.corner(eggRoot, 14)
+UI.addGradient(
 	eggRoot,
-	colorSequence({
+	UI.colorSequence({
 		{ 0, EGG_COLORS.cardTop },
 		{ 1, EGG_COLORS.cardBottom },
 	}),
 	{ { 0, 0.04 }, { 1, 0.08 } },
 	115
 )
-stroke(eggRoot, EGG_COLORS.border, 0.45, 1)
+UI.stroke(eggRoot, EGG_COLORS.border, 0.45, 1)
 
-local eggIconBg = newFrame({
+local eggIconBg = UI.newFrame({
 	Name = "IconBg",
 	Position = UDim2.fromOffset(14, 14),
 	Size = UDim2.fromOffset(34, 34),
@@ -1655,10 +2356,10 @@ local eggIconBg = newFrame({
 	ZIndex = 2,
 	Parent = eggRoot,
 })
-corner(eggIconBg, 10)
-stroke(eggIconBg, EGG_COLORS.border, 0.72, 1)
+UI.corner(eggIconBg, 10)
+UI.stroke(eggIconBg, EGG_COLORS.border, 0.72, 1)
 
-newLabel({
+UI.newLabel({
 	Name = "IconLabel",
 	Size = UDim2.fromScale(1, 1),
 	Text = "!",
@@ -1670,7 +2371,7 @@ newLabel({
 	Parent = eggIconBg,
 })
 
-local eggTitle = newLabel({
+local eggTitle = UI.newLabel({
 	Name = "Title",
 	Position = UDim2.fromOffset(58, 14),
 	Size = UDim2.new(1, -58 - 40, 0, 18),
@@ -1682,11 +2383,11 @@ local eggTitle = newLabel({
 	Parent = eggRoot,
 })
 
-local eggBody = newLabel({
+local eggBody = UI.newLabel({
 	Name = "Body",
 	Position = UDim2.fromOffset(58, 36),
 	Size = UDim2.new(1, -58 - 16, 0, 48),
-	Text = EGG_BODY_TEXT,
+	Text = EGG.BODY_TEXT,
 	Font = Enum.Font.GothamMedium,
 	TextSize = 13,
 	TextColor3 = EGG_COLORS.text,
@@ -1697,7 +2398,7 @@ local eggBody = newLabel({
 	Parent = eggRoot,
 })
 
-local eggClose = newButton({
+local eggClose = UI.newButton({
 	Name = "CloseButton",
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, -10, 0, 10),
@@ -1707,10 +2408,10 @@ local eggClose = newButton({
 	ZIndex = 4,
 	Parent = eggRoot,
 })
-corner(eggClose, 8)
-stroke(eggClose, COLORS.white, 0.92, 1)
+UI.corner(eggClose, 8)
+UI.stroke(eggClose, COLORS.white, 0.92, 1)
 
-local eggCloseIcon = newFrame({
+local eggCloseIcon = UI.newFrame({
 	Name = "Icon",
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
@@ -1719,7 +2420,7 @@ local eggCloseIcon = newFrame({
 	Parent = eggClose,
 })
 for _, angle in ipairs({ 45, -45 }) do
-	local bar = newFrame({
+	local bar = UI.newFrame({
 		Name = "Bar",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -1728,7 +2429,7 @@ for _, angle in ipairs({ 45, -45 }) do
 		Rotation = angle,
 		Parent = eggCloseIcon,
 	})
-	corner(bar, 1)
+	UI.corner(bar, 1)
 end
 
 local eggToken = 0
@@ -1754,7 +2455,7 @@ local function getEggMetrics()
 		local textWidth = width - 58 - 16
 		local bodyHeight = 66
 		local ok, bounds = pcall(function()
-			return TextService:GetTextSize(EGG_BODY_TEXT, 13, Enum.Font.GothamMedium, Vector2.new(textWidth, 10000))
+			return TextService:GetTextSize(EGG.BODY_TEXT, 13, Enum.Font.GothamMedium, Vector2.new(textWidth, 10000))
 		end)
 		if ok and typeof(bounds) == "Vector2" then
 			bodyHeight = math.ceil(bounds.Y)
@@ -1787,7 +2488,7 @@ local function layoutEasterEgg(applyPosition)
 	eggRoot.Size = UDim2.fromOffset(width, height)
 	eggBody.Size = UDim2.fromOffset(textWidth, bodyHeight)
 	if applyPosition and eggRoot.Visible then
-		cancelTween(eggRoot, "Position")
+		Tw.cancel(eggRoot, "Position")
 		eggRoot.Position = UDim2.new(1, eggFinalX, 0, eggFinalY)
 	end
 end
@@ -1799,11 +2500,11 @@ local function hideEasterEgg()
 	eggToken += 1
 	local token = eggToken
 
-	cancelTween(eggRoot, "Position")
-	cancelTween(eggRoot, "Rotation")
+	Tw.cancel(eggRoot, "Position")
+	Tw.cancel(eggRoot, "Rotation")
 	eggRoot.Rotation = 0
 
-	local slideOut = tweenProp(
+	local slideOut = Tw.tween(
 		eggRoot,
 		"Position",
 		UDim2.new(1, eggSlideOffset, 0, eggFinalY),
@@ -1827,13 +2528,13 @@ local function showEasterEgg()
 	eggTitle.Text = tr("egg.title")
 	eggBody.Text = tr("egg.body")
 
-	cancelTween(eggRoot, "Position")
-	cancelTween(eggRoot, "Rotation")
+	Tw.cancel(eggRoot, "Position")
+	Tw.cancel(eggRoot, "Rotation")
 	eggRoot.Rotation = 0
 	eggRoot.Visible = true
 	eggRoot.Position = UDim2.new(1, eggSlideOffset, 0, eggFinalY)
 
-	local slideIn = tweenProp(
+	local slideIn = Tw.tween(
 		eggRoot,
 		"Position",
 		UDim2.new(1, eggFinalX, 0, eggFinalY),
@@ -1849,27 +2550,27 @@ local function showEasterEgg()
 		end
 		task.delay(0.02, function()
 			if token == eggToken and eggRoot.Visible then
-				tweenProp(eggRoot, "Rotation", 1.3, 0.05)
+				Tw.tween(eggRoot, "Rotation", 1.3, 0.05)
 			end
 		end)
 		task.delay(0.08, function()
 			if token == eggToken and eggRoot.Visible then
-				tweenProp(eggRoot, "Rotation", -1.0, 0.06)
+				Tw.tween(eggRoot, "Rotation", -1.0, 0.06)
 			end
 		end)
 		task.delay(0.15, function()
 			if token == eggToken and eggRoot.Visible then
-				tweenProp(eggRoot, "Rotation", 0.5, 0.06)
+				Tw.tween(eggRoot, "Rotation", 0.5, 0.06)
 			end
 		end)
 		task.delay(0.22, function()
 			if token == eggToken and eggRoot.Visible then
-				tweenProp(eggRoot, "Rotation", 0, 0.06)
+				Tw.tween(eggRoot, "Rotation", 0, 0.06)
 			end
 		end)
 	end)
 
-	task.delay(EGG_VISIBLE_TIME, function()
+	task.delay(EGG.VISIBLE_TIME, function()
 		if token == eggToken then
 			hideEasterEgg()
 		end
@@ -1878,17 +2579,17 @@ end
 
 eggClose.Activated:Connect(hideEasterEgg)
 eggClose.MouseEnter:Connect(function()
-	tweenProp(eggClose, "BackgroundTransparency", 0.86, 0.14)
+	Tw.tween(eggClose, "BackgroundTransparency", 0.86, 0.14)
 end)
 eggClose.MouseLeave:Connect(function()
-	tweenProp(eggClose, "BackgroundTransparency", 0.93, 0.18)
+	Tw.tween(eggClose, "BackgroundTransparency", 0.93, 0.18)
 end)
 
 local menuOpenCount = 0
 
 local function registerMenuOpen()
 	menuOpenCount += 1
-	if menuOpenCount % EGG_OPEN_THRESHOLD == 0 then
+	if menuOpenCount % EGG.OPEN_THRESHOLD == 0 then
 		showEasterEgg()
 	end
 end
@@ -1897,10 +2598,12 @@ end
 -- 4.2. Подсказка о багах (тост в левом нижнем углу)
 -- ============================================================
 
-local HINT_MIN_DELAY = 60 * 60 -- первый и последующие показы: раз в 1–7 часов
-local HINT_MAX_DELAY = 7 * 60 * 60
-local HINT_VISIBLE_TIME = 12
-local HINT_MARGIN = if deviceType == "phone" then 12 else 20
+local HINT = {
+	MIN_DELAY = 60 * 60, -- первый и последующие показы: раз в 1–7 часов
+	MAX_DELAY = 7 * 60 * 60,
+	VISIBLE_TIME = 12,
+	MARGIN = if deviceType == "phone" then 12 else 20,
+}
 local HINT_COLORS = {
 	cardTop = Color3.fromRGB(23, 26, 38),
 	cardBottom = Color3.fromRGB(13, 15, 24),
@@ -1910,10 +2613,10 @@ local HINT_COLORS = {
 	faint = Color3.fromRGB(174, 183, 214),
 }
 
-local hintRoot = newFrame({
+local hintRoot = UI.newFrame({
 	Name = "BugReportHint",
 	AnchorPoint = Vector2.new(0, 1),
-	Position = UDim2.new(0, -420, 1, -HINT_MARGIN),
+	Position = UDim2.new(0, -420, 1, -HINT.MARGIN),
 	Size = UDim2.fromOffset(360, 64),
 	BackgroundColor3 = Color3.fromRGB(16, 18, 28),
 	BackgroundTransparency = 0.03,
@@ -1921,19 +2624,19 @@ local hintRoot = newFrame({
 	ZIndex = 55,
 	Parent = screenGui,
 })
-corner(hintRoot, 12)
-addGradient(
+UI.corner(hintRoot, 12)
+UI.addGradient(
 	hintRoot,
-	colorSequence({
+	UI.colorSequence({
 		{ 0, HINT_COLORS.cardTop },
 		{ 1, HINT_COLORS.cardBottom },
 	}),
 	{ { 0, 0.05 }, { 1, 0.09 } },
 	115
 )
-stroke(hintRoot, HINT_COLORS.accent, 0.35, 1)
+UI.stroke(hintRoot, HINT_COLORS.accent, 0.35, 1)
 
-local hintIcon = newFrame({
+local hintIcon = UI.newFrame({
 	Name = "Icon",
 	AnchorPoint = Vector2.new(0, 0.5),
 	Position = UDim2.new(0, 14, 0.5, 0),
@@ -1943,10 +2646,10 @@ local hintIcon = newFrame({
 	ZIndex = 2,
 	Parent = hintRoot,
 })
-corner(hintIcon, 9)
-stroke(hintIcon, HINT_COLORS.accentSoft, 0.55, 1)
+UI.corner(hintIcon, 9)
+UI.stroke(hintIcon, HINT_COLORS.accentSoft, 0.55, 1)
 
-newLabel({
+UI.newLabel({
 	Name = "IconLabel",
 	Size = UDim2.fromScale(1, 1),
 	Text = "D",
@@ -1958,7 +2661,7 @@ newLabel({
 	Parent = hintIcon,
 })
 
-local hintLabel = newLabel({
+local hintLabel = UI.newLabel({
 	Name = "Text",
 	Position = UDim2.fromOffset(58, 8),
 	Size = UDim2.new(1, -58 - 32, 1, -16),
@@ -1973,7 +2676,7 @@ local hintLabel = newLabel({
 	Parent = hintRoot,
 })
 
-local hintClose = newButton({
+local hintClose = UI.newButton({
 	Name = "CloseButton",
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, -8, 0, 8),
@@ -1983,10 +2686,10 @@ local hintClose = newButton({
 	ZIndex = 3,
 	Parent = hintRoot,
 })
-corner(hintClose, 6)
-stroke(hintClose, HINT_COLORS.text, 0.9, 1)
+UI.corner(hintClose, 6)
+UI.stroke(hintClose, HINT_COLORS.text, 0.9, 1)
 
-local hintCloseIcon = newFrame({
+local hintCloseIcon = UI.newFrame({
 	Name = "Icon",
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
@@ -1995,7 +2698,7 @@ local hintCloseIcon = newFrame({
 	Parent = hintClose,
 })
 for _, angle in ipairs({ 45, -45 }) do
-	local bar = newFrame({
+	local bar = UI.newFrame({
 		Name = "Bar",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -2005,7 +2708,7 @@ for _, angle in ipairs({ 45, -45 }) do
 		ZIndex = 2,
 		Parent = hintCloseIcon,
 	})
-	corner(bar, 1)
+	UI.corner(bar, 1)
 end
 
 local hintVisible = false
@@ -2016,7 +2719,7 @@ local showHint
 local scheduleHint
 
 local function layoutHint(applyPosition)
-	hintWidth = math.clamp(viewportW - HINT_MARGIN * 2, 200, 360)
+	hintWidth = math.clamp(viewportW - HINT.MARGIN * 2, 200, 360)
 	local text = tr("hint.bugReport")
 	local textWidth = hintWidth - 58 - 32
 	local textHeight = 40
@@ -2028,8 +2731,8 @@ local function layoutHint(applyPosition)
 	end
 	hintRoot.Size = UDim2.fromOffset(hintWidth, math.max(64, textHeight + 20))
 	if applyPosition and hintRoot.Visible then
-		cancelTween(hintRoot, "Position")
-		hintRoot.Position = UDim2.new(0, HINT_MARGIN, 1, -HINT_MARGIN)
+		Tw.cancel(hintRoot, "Position")
+		hintRoot.Position = UDim2.new(0, HINT.MARGIN, 1, -HINT.MARGIN)
 	end
 end
 
@@ -2038,15 +2741,15 @@ local function hideHint(animate)
 		return
 	end
 	hintVisible = false
-	cancelTween(hintRoot, "Position")
+	Tw.cancel(hintRoot, "Position")
 	if not animate then
 		hintRoot.Visible = false
 		return
 	end
-	tweenProp(
+	Tw.tween(
 		hintRoot,
 		"Position",
-		UDim2.new(0, -hintWidth - 40, 1, -HINT_MARGIN),
+		UDim2.new(0, -hintWidth - 40, 1, -HINT.MARGIN),
 		0.28,
 		Enum.EasingStyle.Quad,
 		Enum.EasingDirection.In
@@ -2066,17 +2769,17 @@ showHint = function(token)
 	hintLabel.Text = tr("hint.bugReport")
 	hintRoot.Visible = true
 	hintVisible = true
-	cancelTween(hintRoot, "Position")
-	hintRoot.Position = UDim2.new(0, -hintWidth - 40, 1, -HINT_MARGIN)
-	tweenProp(
+	Tw.cancel(hintRoot, "Position")
+	hintRoot.Position = UDim2.new(0, -hintWidth - 40, 1, -HINT.MARGIN)
+	Tw.tween(
 		hintRoot,
 		"Position",
-		UDim2.new(0, HINT_MARGIN, 1, -HINT_MARGIN),
+		UDim2.new(0, HINT.MARGIN, 1, -HINT.MARGIN),
 		0.35,
 		Enum.EasingStyle.Back,
 		Enum.EasingDirection.Out
 	)
-	task.delay(HINT_VISIBLE_TIME, function()
+	task.delay(HINT.VISIBLE_TIME, function()
 		if token ~= hintToken or not hintVisible then
 			return
 		end
@@ -2095,7 +2798,7 @@ scheduleHint = function()
 	end
 	hintToken += 1
 	local token = hintToken
-	task.delay(math.random(HINT_MIN_DELAY, HINT_MAX_DELAY), function()
+	task.delay(math.random(HINT.MIN_DELAY, HINT.MAX_DELAY), function()
 		if token ~= hintToken or hintDestroyed then
 			return
 		end
@@ -2117,10 +2820,10 @@ hintClose.Activated:Connect(function()
 	end)
 end)
 hintClose.MouseEnter:Connect(function()
-	tweenProp(hintClose, "BackgroundTransparency", 0.86, 0.14)
+	Tw.tween(hintClose, "BackgroundTransparency", 0.86, 0.14)
 end)
 hintClose.MouseLeave:Connect(function()
-	tweenProp(hintClose, "BackgroundTransparency", 0.92, 0.18)
+	Tw.tween(hintClose, "BackgroundTransparency", 0.92, 0.18)
 end)
 
 -- ============================================================
@@ -2131,18 +2834,26 @@ local themeTargets = {
 	accent = {},
 	contrast = {},
 	accentText = {},
+	surface = {},
+	surfaceSoft = {},
+	stroke = {},
+	background = {},
 }
 
 local function addThemeTarget(obj, prop, kind)
 	local group = themeTargets[kind]
+	if not group then
+		-- Неизвестная группа: не роняем скрипт, просто игнорируем.
+		return
+	end
 	group[#group + 1] = { obj = obj, prop = prop }
 end
 
 addThemeTarget(tabPill, "BackgroundColor3", "accent")
 addThemeTarget(brandMark, "BackgroundColor3", "accent")
-for _, dot in ipairs(brandDots) do
-	addThemeTarget(dot, "BackgroundColor3", "contrast")
-end
+addThemeTarget(Shared.MigratedBridge.farmTimer.badge, "BackgroundColor3", "surface")
+addThemeTarget(Shared.MigratedBridge.farmTimer.badgeStroke, "Color", "accent")
+addThemeTarget(Shared.MigratedBridge.farmTimer.badgeDot, "BackgroundColor3", "accent")
 addThemeTarget(langPill, "BackgroundColor3", "accent")
 addThemeTarget(glowFar, "BackgroundColor3", "accent")
 addThemeTarget(glowMid, "BackgroundColor3", "accent")
@@ -2165,7 +2876,7 @@ local function setSaveStatus(status)
 	saveStatus = status
 	statusLabel.Text = tr("status." .. status)
 	local color = STATUS_COLORS[status] or STATUS_COLORS.sessionOnly
-	tweenProp(statusLabel, "TextColor3", color, 0.2)
+	Tw.tween(statusLabel, "TextColor3", color, 0.2)
 end
 
 local saveDebounceToken = 0
@@ -2241,7 +2952,7 @@ local function applyLanguage()
 	languageHint.Text = tr("language.hint")
 
 	eggTitle.Text = tr("egg.title")
-	eggBody.Text = EGG_BODY_TEXT
+	eggBody.Text = EGG.BODY_TEXT
 	if eggRoot.Visible then
 		layoutEasterEgg(true)
 	end
@@ -2260,11 +2971,11 @@ end
 
 local function applyThemeProp(obj, prop, value, animate)
 	if animate then
-		if obj[prop] ~= value or isTweenActive(obj, prop) then
-			tweenProp(obj, prop, value, 0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		if obj[prop] ~= value or Tw.isActive(obj, prop) then
+			Tw.tween(obj, prop, value, 0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		end
 	else
-		setProp(obj, prop, value)
+		Tw.set(obj, prop, value)
 	end
 end
 
@@ -2280,12 +2991,67 @@ local function applyTheme(accentColor, animate)
 	currentContrast = Shared.getContrastTextColor(accentColor)
 	currentAccentText = Shared.getAccentTextColor(accentColor)
 
+	-- Производная тёмная палитра из акцента: панель, карточки, строки и
+	-- плавающая кнопка окрашиваются в тот же оттенок, что и акцент.
+	local hue, saturation = Shared.rgbToHsv(accentColor.R, accentColor.G, accentColor.B)
+	if saturation < 0.08 then
+		-- Чёрный/серый акцент: сохраняем фирменный тёмно-синий оттенок оформления.
+		hue = 228 / 360
+	end
+	local tint = math.clamp(saturation, 0.42, 0.78)
+	local function shade(value)
+		return Shared.hsvToColor3(hue, tint, value)
+	end
+	local palette = {
+		background = shade(0.075),
+		surface = shade(0.145),
+		surfaceSoft = shade(0.23),
+		stroke = shade(0.36),
+		top = shade(0.27),
+		bottom = shade(0.055),
+		openTop = shade(0.29),
+		openBottom = shade(0.075),
+	}
+	local theme = Shared.MigratedBridge.theme
+	-- Таблицу темы обновляем до listeners: создаваемые/перерисовываемые
+	-- элементы сразу читают актуальные surface/surfaceSoft/stroke/background.
+	theme.background = palette.background
+	theme.surface = palette.surface
+	theme.surfaceSoft = palette.surfaceSoft
+	theme.stroke = palette.stroke
+	theme.top = palette.top
+	theme.bottom = palette.bottom
+	theme.accent = accentColor
+	theme.accentText = currentAccentText
+	theme.contrast = currentContrast
+
 	applyThemeGroup(themeTargets.accent, currentAccent, animate)
 	applyThemeGroup(themeTargets.contrast, currentContrast, animate)
 	applyThemeGroup(themeTargets.accentText, currentAccentText, animate)
+	applyThemeGroup(themeTargets.surface, palette.surface, animate)
+	applyThemeGroup(themeTargets.surfaceSoft, palette.surfaceSoft, animate)
+	applyThemeGroup(themeTargets.stroke, palette.stroke, animate)
+	applyThemeGroup(themeTargets.background, palette.background, animate)
 
-	-- Синхронизируем акцент с перенесёнными вкладками и автофармами.
-	Shared.MigratedBridge.theme.accent = accentColor
+	-- Градиенты и базовые цвета самой панели и плавающей кнопки.
+	surface.BackgroundColor3 = palette.background
+	openButton.BackgroundColor3 = palette.openTop
+	local bridge = Shared.MigratedBridge
+	if bridge.surfaceGradient then
+		bridge.surfaceGradient.Color = UI.colorSequence({
+			{ 0, palette.top },
+			{ 0.55, palette.surface },
+			{ 1, palette.bottom },
+		})
+	end
+	if bridge.openGradient then
+		bridge.openGradient.Color = UI.colorSequence({
+			{ 0, palette.openTop },
+			{ 1, palette.openBottom },
+		})
+	end
+
+	-- Синхронизируем тему с перенесёнными вкладками и автофармами.
 	for i = 1, #Shared.MigratedBridge.listeners do
 		Shared.MigratedBridge.listeners[i]()
 	end
@@ -2313,11 +3079,11 @@ local function refreshSwatches()
 			if selected then
 				swatch.ring.Transparency = 0
 				swatch.check.Visible = true
-				tweenProp(swatch.fill, "Size", UDim2.fromOffset(20, 20), 0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+				Tw.tween(swatch.fill, "Size", UDim2.fromOffset(20, 20), 0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 			else
 				swatch.ring.Transparency = 1
 				swatch.check.Visible = false
-				tweenProp(swatch.fill, "Size", UDim2.fromOffset(24, 24), 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+				Tw.tween(swatch.fill, "Size", UDim2.fromOffset(24, 24), 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 			end
 		end
 	end
@@ -2336,9 +3102,9 @@ local sliderVisuals = {
 
 local function updateSliderHandle(slider, normalized, animate)
 	if animate then
-		tweenProp(slider.handle, "Position", sliderPosition(normalized), 0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		Tw.tween(slider.handle, "Position", sliderPosition(normalized), 0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 	else
-		setProp(slider.handle, "Position", sliderPosition(normalized))
+		Tw.set(slider.handle, "Position", sliderPosition(normalized))
 	end
 end
 
@@ -2421,17 +3187,17 @@ local function setLanguage(code, animate)
 
 	local pillPosition = UDim2.fromOffset(LANG_PAD + (index - 1) * LANG_SLOT_W, LANG_PAD)
 	if animate then
-		tweenProp(langPill, "Position", pillPosition, 0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+		Tw.tween(langPill, "Position", pillPosition, 0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 	else
-		setProp(langPill, "Position", pillPosition)
+		Tw.set(langPill, "Position", pillPosition)
 	end
 
 	for optionCode, button in pairs(langButtons) do
 		local target = if optionCode == code then currentContrast else COLORS.tabIdle
 		if animate then
-			tweenProp(button, "TextColor3", target, 0.22)
+			Tw.tween(button, "TextColor3", target, 0.22)
 		else
-			setProp(button, "TextColor3", target)
+			Tw.set(button, "TextColor3", target)
 		end
 	end
 end
@@ -2440,8 +3206,8 @@ local pageToken = 0
 
 local function setPagesInstant(tabName)
 	for name, page in pairs(pages) do
-		cancelTween(page, "GroupTransparency")
-		cancelTween(page, "Position")
+		Tw.cancel(page, "GroupTransparency")
+		Tw.cancel(page, "Position")
 		page.Position = UDim2.fromScale(0, 0)
 		page.GroupTransparency = if name == tabName then 0 else 1
 		page.Visible = name == tabName
@@ -2464,17 +3230,17 @@ local function switchTab(tabName, instant)
 
 	local pillPosition = UDim2.fromOffset(TAB_PAD + (newIndex - 1) * TAB_SLOT_W, TAB_PAD)
 	if instant then
-		setProp(tabPill, "Position", pillPosition)
+		Tw.set(tabPill, "Position", pillPosition)
 	else
-		tweenProp(tabPill, "Position", pillPosition, 0.34, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+		Tw.tween(tabPill, "Position", pillPosition, 0.34, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 	end
 
 	for name, button in pairs(tabs) do
 		local targetColor = if name == tabName then currentContrast else COLORS.tabIdle
 		if instant then
-			setProp(button, "TextColor3", targetColor)
+			Tw.set(button, "TextColor3", targetColor)
 		else
-			tweenProp(button, "TextColor3", targetColor, 0.22)
+			Tw.tween(button, "TextColor3", targetColor, 0.22)
 		end
 	end
 
@@ -2498,18 +3264,18 @@ local function switchTab(tabName, instant)
 	-- Сбрасываем страницы, не участвующие в новом переходе (защита от быстрых кликов).
 	for _, page in pairs(pages) do
 		if page ~= oldPage and page ~= newPage then
-			cancelTween(page, "GroupTransparency")
-			cancelTween(page, "Position")
+			Tw.cancel(page, "GroupTransparency")
+			Tw.cancel(page, "Position")
 			page.Visible = false
 			page.Position = UDim2.fromScale(0, 0)
 			page.GroupTransparency = 1
 		end
 	end
 
-	cancelTween(oldPage, "GroupTransparency")
-	cancelTween(oldPage, "Position")
-	cancelTween(newPage, "GroupTransparency")
-	cancelTween(newPage, "Position")
+	Tw.cancel(oldPage, "GroupTransparency")
+	Tw.cancel(oldPage, "Position")
+	Tw.cancel(newPage, "GroupTransparency")
+	Tw.cancel(newPage, "Position")
 
 	oldPage.Visible = true
 	oldPage.Position = UDim2.fromScale(0, 0)
@@ -2519,10 +3285,10 @@ local function switchTab(tabName, instant)
 	newPage.Position = UDim2.new(0, direction * 24, 0, 0)
 	newPage.GroupTransparency = 1
 
-	tweenProp(oldPage, "GroupTransparency", 1, 0.16)
-	tweenProp(oldPage, "Position", UDim2.new(0, -direction * 24, 0, 0), 0.2)
-	tweenProp(newPage, "GroupTransparency", 0, 0.24)
-	tweenProp(newPage, "Position", UDim2.fromScale(0, 0), 0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	Tw.tween(oldPage, "GroupTransparency", 1, 0.16)
+	Tw.tween(oldPage, "Position", UDim2.new(0, -direction * 24, 0, 0), 0.2)
+	Tw.tween(newPage, "GroupTransparency", 0, 0.24)
+	Tw.tween(newPage, "Position", UDim2.fromScale(0, 0), 0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 	task.delay(0.2, function()
 		if token ~= pageToken then
@@ -2758,16 +3524,16 @@ local function flushOpenDrag()
 end
 
 local function hideOpenHoldProgress()
-	cancelTween(openHoldFill, "Size")
+	Tw.cancel(openHoldFill, "Size")
 	openHoldFill.Size = UDim2.new(0, 0, 1, 0)
 	openHoldTrack.Visible = false
 end
 
 local function showOpenHoldProgress()
 	openHoldTrack.Visible = true
-	cancelTween(openHoldFill, "Size")
+	Tw.cancel(openHoldFill, "Size")
 	openHoldFill.Size = UDim2.new(0, 0, 1, 0)
-	tweenProp(
+	Tw.tween(
 		openHoldFill,
 		"Size",
 		UDim2.new(1, 0, 1, 0),
@@ -2800,11 +3566,11 @@ local function resetOpenPress(animate)
 
 	if openRoot.Visible and not isOpen then
 		if animate then
-			tweenProp(openScale, "Scale", 1, 0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-			tweenProp(openGlow, "BackgroundTransparency", 0.82, 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			Tw.tween(openScale, "Scale", 1, 0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			Tw.tween(openGlow, "BackgroundTransparency", 0.82, 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		else
-			cancelTween(openScale, "Scale")
-			cancelTween(openGlow, "BackgroundTransparency")
+			Tw.cancel(openScale, "Scale")
+			Tw.cancel(openGlow, "BackgroundTransparency")
 			openScale.Scale = 1
 			openGlow.BackgroundTransparency = 0.82
 		end
@@ -2835,9 +3601,11 @@ local function cancelBackdropPress()
 	end
 end
 
-local TOGGLE_ACTION = "MiniMenuToggle"
-local CLOSE_ACTION = "MiniMenuClose"
-local ESCAPE_PRIORITY = Enum.ContextActionPriority.High.Value + 10
+local ACTIONS = {
+	TOGGLE = "MiniMenuToggle",
+	CLOSE = "MiniMenuClose",
+	ESCAPE_PRIORITY = Enum.ContextActionPriority.High.Value + 10,
+}
 
 local function closeMenu()
 	if not isOpen then
@@ -2849,7 +3617,7 @@ local function closeMenu()
 	local token = motionToken
 
 	cancelBackdropPress()
-	ContextActionService:UnbindAction(CLOSE_ACTION)
+	ContextActionService:UnbindAction(ACTIONS.CLOSE)
 	for _, stopDrag in ipairs(sliderDragStoppers) do
 		stopDrag()
 	end
@@ -2857,14 +3625,14 @@ local function closeMenu()
 	stopPanelResize()
 
 	backdrop.Active = false
-	cancelTween(backdrop, "BackgroundTransparency")
-	cancelTween(panelRoot, "Position")
-	cancelTween(panelScale, "Scale")
+	Tw.cancel(backdrop, "BackgroundTransparency")
+	Tw.cancel(panelRoot, "Position")
+	Tw.cancel(panelScale, "Scale")
 	backdrop.BackgroundTransparency = 1
 
-	tweenProp(panelRoot, "Position", UDim2.fromOffset(panelCenter.X, panelCenter.Y + 18), 0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	Tw.tween(panelRoot, "Position", UDim2.fromOffset(panelCenter.X, panelCenter.Y + 18), 0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 
-	local scaleTween = tweenProp(
+	local scaleTween = Tw.tween(
 		panelScale,
 		"Scale",
 		getTargetScale() * 0.93,
@@ -2883,10 +3651,10 @@ local function closeMenu()
 		backdrop.BackgroundTransparency = 1
 
 		openRoot.Visible = true
-		cancelTween(openScale, "Scale")
+		Tw.cancel(openScale, "Scale")
 		openScale.Scale = 0.86
-		tweenProp(openScale, "Scale", 1, 0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-		tweenProp(openGlow, "BackgroundTransparency", 0.82, 0.2)
+		Tw.tween(openScale, "Scale", 1, 0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		Tw.tween(openGlow, "BackgroundTransparency", 0.82, 0.2)
 	end)
 end
 
@@ -2908,16 +3676,16 @@ local function openMenu()
 	local token = motionToken
 
 	-- Прячем плавающую кнопку
-	cancelTween(openScale, "Scale")
-	tweenProp(openScale, "Scale", 0.86, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	Tw.cancel(openScale, "Scale")
+	Tw.tween(openScale, "Scale", 0.86, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	task.delay(0.14, function()
 		if token == motionToken and isOpen then
 			openRoot.Visible = false
-			setProp(openScale, "Scale", 1)
+			Tw.set(openScale, "Scale", 1)
 		end
 	end)
 
-	cancelTween(backdrop, "BackgroundTransparency")
+	Tw.cancel(backdrop, "BackgroundTransparency")
 	backdrop.Visible = true
 	backdrop.Active = false
 	backdrop.BackgroundTransparency = 1
@@ -2930,17 +3698,17 @@ local function openMenu()
 	end
 	panelCenter = clampPanelCenter(panelCenter)
 
-	cancelTween(panelRoot, "Position")
-	cancelTween(panelScale, "Scale")
+	Tw.cancel(panelRoot, "Position")
+	Tw.cancel(panelScale, "Scale")
 	panelRoot.Visible = true
 	panelRoot.Position = UDim2.fromOffset(panelCenter.X, panelCenter.Y + 24)
 	panelScale.Scale = targetScale * 0.92
 
 	-- Без затемнения и блюра: фон остаётся полностью прозрачным.
-	tweenProp(panelRoot, "Position", UDim2.fromOffset(panelCenter.X, panelCenter.Y), 0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-	tweenProp(panelScale, "Scale", targetScale, 0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	Tw.tween(panelRoot, "Position", UDim2.fromOffset(panelCenter.X, panelCenter.Y), 0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	Tw.tween(panelScale, "Scale", targetScale, 0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 
-	ContextActionService:BindActionAtPriority(CLOSE_ACTION, onEscapeAction, false, ESCAPE_PRIORITY, Enum.KeyCode.Escape)
+	ContextActionService:BindActionAtPriority(ACTIONS.CLOSE, onEscapeAction, false, ACTIONS.ESCAPE_PRIORITY, Enum.KeyCode.Escape)
 	registerMenuOpen()
 end
 
@@ -2961,7 +3729,7 @@ local function onToggleAction(_, inputState)
 end
 
 if deviceType == "computer" then
-	ContextActionService:BindAction(TOGGLE_ACTION, onToggleAction, false, Enum.KeyCode.LeftControl)
+	ContextActionService:BindAction(ACTIONS.TOGGLE, onToggleAction, false, Enum.KeyCode.LeftControl)
 end
 
 camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
@@ -2982,16 +3750,16 @@ camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
 		panelCenter = clampPanelCenter(panelCenter)
 	end
 
-	cancelTween(panelRoot, "Position")
+	Tw.cancel(panelRoot, "Position")
 	if isOpen then
-		tweenProp(panelScale, "Scale", targetScale, 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		Tw.tween(panelScale, "Scale", targetScale, 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		if panelDragging then
 			panelRoot.Position = UDim2.fromOffset(panelCenter.X, panelCenter.Y)
 		else
-			tweenProp(panelRoot, "Position", UDim2.fromOffset(panelCenter.X, panelCenter.Y), 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			Tw.tween(panelRoot, "Position", UDim2.fromOffset(panelCenter.X, panelCenter.Y), 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		end
 	else
-		cancelTween(panelScale, "Scale")
+		Tw.cancel(panelScale, "Scale")
 		panelRoot.Position = UDim2.fromOffset(panelCenter.X, panelCenter.Y + 24)
 		panelScale.Scale = targetScale * 0.92
 	end
@@ -3096,7 +3864,7 @@ dragArea.InputBegan:Connect(function(input)
 
 	-- Берём центр из Position панели, а не из AbsolutePosition:
 	-- AbsolutePosition считается от нижней границы топбара и даёт сдвиг вверх.
-	cancelTween(panelRoot, "Position")
+	Tw.cancel(panelRoot, "Position")
 	local pos = panelRoot.Position
 	panelDragStartCenter = Vector2.new(
 		pos.X.Scale * viewportW + pos.X.Offset,
@@ -3170,8 +3938,8 @@ resizeHandle.InputBegan:Connect(function(input)
 	panelResizePointerY = input.Position.Y
 	panelResizePointerDirty = false
 
-	cancelTween(panelRoot, "Position")
-	cancelTween(panelScale, "Scale")
+	Tw.cancel(panelRoot, "Position")
+	Tw.cancel(panelScale, "Scale")
 	baseScale = getBaseScale()
 	userScale = clampUserScale(userScale)
 	panelCenter = clampPanelCenter(panelCenter)
@@ -3260,10 +4028,10 @@ local function onOpenPointerChanged(changed)
 			openDragging = true
 			openDragReady = true
 			openMoved = true
-			cancelTween(openScale, "Scale")
-			cancelTween(openGlow, "BackgroundTransparency")
-			setProp(openScale, "Scale", 1.06)
-			tweenProp(openGlow, "BackgroundTransparency", 0.6, 0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			Tw.cancel(openScale, "Scale")
+			Tw.cancel(openGlow, "BackgroundTransparency")
+			Tw.set(openScale, "Scale", 1.06)
+			Tw.tween(openGlow, "BackgroundTransparency", 0.6, 0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		end
 		openPointerX = px
 		openPointerY = py
@@ -3330,9 +4098,9 @@ openButton.InputBegan:Connect(function(input)
 		return
 	end
 
-	cancelTween(openScale, "Scale")
-	cancelTween(openGlow, "BackgroundTransparency")
-	cancelTween(openHoldFill, "Size")
+	Tw.cancel(openScale, "Scale")
+	Tw.cancel(openGlow, "BackgroundTransparency")
+	Tw.cancel(openHoldFill, "Size")
 	openPressed = true
 	openPressInputType = input.UserInputType
 	openDragReady = false
@@ -3362,10 +4130,10 @@ openButton.InputBegan:Connect(function(input)
 			openDragging = true
 			openMoved = true
 			hideOpenHoldProgress()
-			cancelTween(openScale, "Scale")
-			cancelTween(openGlow, "BackgroundTransparency")
-			tweenProp(openScale, "Scale", 1.08, 0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-			tweenProp(openGlow, "BackgroundTransparency", 0.52, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			Tw.cancel(openScale, "Scale")
+			Tw.cancel(openGlow, "BackgroundTransparency")
+			Tw.tween(openScale, "Scale", 1.08, 0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+			Tw.tween(openGlow, "BackgroundTransparency", 0.52, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		end)
 	else
 		openScale.Scale = 0.98
@@ -3373,36 +4141,36 @@ openButton.InputBegan:Connect(function(input)
 end)
 
 closeButton.MouseEnter:Connect(function()
-	tweenProp(closeButton, "BackgroundTransparency", 0.86, 0.15)
+	Tw.tween(closeButton, "BackgroundTransparency", 0.86, 0.15)
 end)
 closeButton.MouseLeave:Connect(function()
-	tweenProp(closeButton, "BackgroundTransparency", 0.94, 0.2)
+	Tw.tween(closeButton, "BackgroundTransparency", 0.94, 0.2)
 end)
 
 openButton.MouseEnter:Connect(function()
 	if not openRoot.Visible or isOpen or openPressed or openDragging then
 		return
 	end
-	tweenProp(openScale, "Scale", 1.04, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	tweenProp(openGlow, "BackgroundTransparency", 0.72, 0.16)
+	Tw.tween(openScale, "Scale", 1.04, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	Tw.tween(openGlow, "BackgroundTransparency", 0.72, 0.16)
 end)
 openButton.MouseLeave:Connect(function()
 	if not openRoot.Visible or isOpen or openPressed or openDragging then
 		return
 	end
-	tweenProp(openScale, "Scale", 1, 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	tweenProp(openGlow, "BackgroundTransparency", 0.82, 0.2)
+	Tw.tween(openScale, "Scale", 1, 0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	Tw.tween(openGlow, "BackgroundTransparency", 0.82, 0.2)
 end)
 
 local function bindTab(tabName, tabButton)
 	tabButton.MouseEnter:Connect(function()
 		if activeTab ~= tabName then
-			tweenProp(tabButton, "TextColor3", COLORS.tabHover, 0.16)
+			Tw.tween(tabButton, "TextColor3", COLORS.tabHover, 0.16)
 		end
 	end)
 	tabButton.MouseLeave:Connect(function()
 		if activeTab ~= tabName then
-			tweenProp(tabButton, "TextColor3", COLORS.tabIdle, 0.18)
+			Tw.tween(tabButton, "TextColor3", COLORS.tabIdle, 0.18)
 		end
 	end)
 	tabButton.Activated:Connect(function()
@@ -3417,12 +4185,12 @@ end
 local function bindLangButton(code, button)
 	button.MouseEnter:Connect(function()
 		if settings.language ~= code then
-			tweenProp(button, "TextColor3", COLORS.tabHover, 0.16)
+			Tw.tween(button, "TextColor3", COLORS.tabHover, 0.16)
 		end
 	end)
 	button.MouseLeave:Connect(function()
 		if settings.language ~= code then
-			tweenProp(button, "TextColor3", COLORS.tabIdle, 0.18)
+			Tw.tween(button, "TextColor3", COLORS.tabIdle, 0.18)
 		end
 	end)
 	button.Activated:Connect(function()
@@ -3444,11 +4212,11 @@ local function bindSwatch(swatch)
 
 	button.MouseEnter:Connect(function()
 		local hoverSize = if swatch.selected then UDim2.fromOffset(22, 22) else UDim2.fromOffset(27, 27)
-		tweenProp(fill, "Size", hoverSize, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		Tw.tween(fill, "Size", hoverSize, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	end)
 	button.MouseLeave:Connect(function()
 		local restSize = if swatch.selected then UDim2.fromOffset(20, 20) else UDim2.fromOffset(24, 24)
-		tweenProp(fill, "Size", restSize, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		Tw.tween(fill, "Size", restSize, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 	end)
 	button.Activated:Connect(function()
 		local presetColor = swatch.color
@@ -3518,7 +4286,7 @@ local function bindSlider(sliderKey, slider)
 			renderConn:Disconnect()
 			renderConn = nil
 		end
-		tweenProp(slider.handleScale, "Scale", 1, 0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		Tw.tween(slider.handleScale, "Scale", 1, 0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 		-- Сохранение запускаем один раз после отпускания, а не на каждое движение.
 		if sliderChanged then
 			sliderChanged = false
@@ -3538,7 +4306,7 @@ local function bindSlider(sliderKey, slider)
 		dragType = input.UserInputType
 		sliderChanged = false
 		pendingDirty = false
-		tweenProp(slider.handleScale, "Scale", 1.28, 0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		Tw.tween(slider.handleScale, "Scale", 1.28, 0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 		applyFromX(input.Position.X)
 
 		renderConn = RunService.RenderStepped:Connect(flushPending)
@@ -3578,12 +4346,12 @@ local function bindSlider(sliderKey, slider)
 
 	slider.hit.MouseEnter:Connect(function()
 		if not slider.dragging then
-			tweenProp(slider.handleScale, "Scale", 1.12, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			Tw.tween(slider.handleScale, "Scale", 1.12, 0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		end
 	end)
 	slider.hit.MouseLeave:Connect(function()
 		if not slider.dragging then
-			tweenProp(slider.handleScale, "Scale", 1, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			Tw.tween(slider.handleScale, "Scale", 1, 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 		end
 	end)
 
@@ -3598,7 +4366,14 @@ end
 -- 9. Начальное состояние и очистка
 -- ============================================================
 
-screenGui.Parent = playerGui
+do
+	local guiParent = Shared.GuiHost.parent(screenGui)
+	if guiParent then
+		print("[MiniMenu] GUI размещён в: " .. tostring(guiParent.Name or guiParent.ClassName or "?"))
+	else
+		warn("[MiniMenu] Не удалось определить родителя GUI — меню может быть не видно")
+	end
+end
 
 applyTheme(currentAccent, false)
 applyLanguage()
@@ -3655,6 +4430,7 @@ local function createToggle(page, text, default, callback)
 	row.BorderSizePixel = 0
 	row.Parent = page
 	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+	addThemeTarget(row, "BackgroundColor3", "surface")
 
 	local label = Instance.new("TextLabel")
 	label.Position = UDim2.fromOffset(14, 0)
@@ -3723,6 +4499,7 @@ local function createSlider(page, text, min, max, default, callback)
 	row.BorderSizePixel = 0
 	row.Parent = page
 	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+	addThemeTarget(row, "BackgroundColor3", "surface")
 
 	local label = Instance.new("TextLabel")
 	label.Position = UDim2.fromOffset(14, 10)
@@ -3743,7 +4520,7 @@ local function createSlider(page, text, min, max, default, callback)
 	valueLabel.Font = Enum.Font.GothamBold
 	valueLabel.TextSize = 12
 	valueLabel.TextXAlignment = Enum.TextXAlignment.Right
-	valueLabel.TextColor3 = THEME.accent
+	valueLabel.TextColor3 = THEME.accentText or THEME.accent
 	valueLabel.Parent = row
 
 	local bar = Instance.new("Frame")
@@ -3753,6 +4530,7 @@ local function createSlider(page, text, min, max, default, callback)
 	bar.BorderSizePixel = 0
 	bar.Parent = row
 	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+	addThemeTarget(bar, "BackgroundColor3", "surfaceSoft")
 
 	local fill = Instance.new("Frame")
 	fill.Size = UDim2.fromScale(0, 1)
@@ -3827,7 +4605,7 @@ local function createSlider(page, text, min, max, default, callback)
 
 	table.insert(accentListeners, function()
 		fill.BackgroundColor3 = THEME.accent
-		valueLabel.TextColor3 = THEME.accent
+		valueLabel.TextColor3 = THEME.accentText or THEME.accent
 	end)
 
 	update(value, false)
@@ -3860,7 +4638,7 @@ local function createToggleButton(page, text, default, callback)
 	local state = default
 
 	local function render()
-		button.TextColor3 = state and Color3.fromRGB(255, 255, 255) or THEME.accent
+		button.TextColor3 = state and Color3.fromRGB(255, 255, 255) or (THEME.accentText or THEME.accent)
 		stroke.Transparency = state and 1 or 0.6
 		TweenService:Create(button, tweenFast, {
 			BackgroundColor3 = state and THEME.accent or THEME.surface,
@@ -3877,10 +4655,21 @@ local function createToggleButton(page, text, default, callback)
 			TweenService:Create(button, tweenFast, { BackgroundColor3 = THEME.surface }):Play()
 		end
 	end)
-	button.Activated:Connect(function()
-		state = not state
+
+	local function applyState(newState, notify)
+		newState = newState == true
+		if state == newState then
+			return
+		end
+		state = newState
 		render()
-		callback(state)
+		if notify and type(callback) == "function" then
+			callback(state)
+		end
+	end
+
+	button.Activated:Connect(function()
+		applyState(not state, true)
 	end)
 
 	table.insert(accentListeners, function()
@@ -3889,7 +4678,7 @@ local function createToggleButton(page, text, default, callback)
 	end)
 
 	render()
-	return button
+	return button, function(value) applyState(value, true) end, function() return state end
 end
 
 -- Обычная кнопка действия (не переключатель): используется для запуска скриптов.
@@ -3901,9 +4690,10 @@ local function createActionButton(page, text, callback)
 	button.Font = Enum.Font.GothamBold
 	button.TextSize = 14
 	button.Text = text
-	button.TextColor3 = THEME.accent
+	button.TextColor3 = THEME.accentText or THEME.accent
 	button.Parent = page
 	Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
+	addThemeTarget(button, "BackgroundColor3", "surface")
 
 	local stroke = Instance.new("UIStroke")
 	stroke.Color = THEME.accent
@@ -3926,7 +4716,7 @@ local function createActionButton(page, text, callback)
 
 	table.insert(accentListeners, function()
 		stroke.Color = THEME.accent
-		button.TextColor3 = THEME.accent
+		button.TextColor3 = THEME.accentText or THEME.accent
 	end)
 
 	return button
@@ -3942,6 +4732,7 @@ end
 		host.Active = false -- не перехватывает ПКМ: камера вращается над списком
 		host.ScrollBarThickness = 4
 		host.ScrollBarImageColor3 = THEME.stroke
+		addThemeTarget(host, "ScrollBarImageColor3", "stroke")
 		host.ScrollBarImageTransparency = 0.3
 		host.ScrollingDirection = Enum.ScrollingDirection.Y
 		host.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -3990,38 +4781,14 @@ local function antiAfkDestroyWindows()
 		end)
 	end
 
-	-- Убираем и окна, оставшиеся от прошлых запусков/старого скрипта.
-	local parents = { playerGui }
-	local coreOk, coreGui = pcall(function()
-		return game:GetService("CoreGui")
-	end)
-	if coreOk and coreGui then
-		table.insert(parents, 1, coreGui)
-	end
-	for _, parent in ipairs(parents) do
-		for _, name in ipairs({ "Rice", "AntiAFK" }) do
-			local child = parent:FindFirstChild(name)
-			while child do
-				pcall(function()
-					child:Destroy()
-				end)
-				child = parent:FindFirstChild(name)
-			end
-		end
-	end
+	-- Убираем и окна, оставшиеся от прошлых запусков/старого скрипта,
+	-- во всех возможных родителях (gethui/CoreGui/PlayerGui).
+	Shared.GuiHost.destroyOld({ "Rice", "AntiAFK" })
 end
 
 local function antiAfkPulse()
 	-- Один импульс VirtualUser в ответ на Idled (без устаревшего ожидания).
-	local virtualUser = VirtualUser
-	if not virtualUser then
-		local ok, service = pcall(function()
-			return game:GetService("VirtualUser")
-		end)
-		if ok then
-			virtualUser = service
-		end
-	end
+	local virtualUser = VirtualUser or Shared.ExecutorCompat.virtualUser()
 	if not virtualUser then
 		return
 	end
@@ -4046,23 +4813,10 @@ local function launchAntiAfk()
 	rice.ResetOnSpawn = false
 	rice.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-	-- В CoreGui может не быть доступа (или он запрещён) — тогда кладём в PlayerGui.
-	local guiParent = playerGui
-	local coreOk, coreGui = pcall(function()
-		return game:GetService("CoreGui")
-	end)
-	if coreOk and coreGui then
-		guiParent = coreGui
-	end
-	local parentOk = pcall(function()
-		rice.Parent = guiParent
-	end)
-	if not parentOk or not rice.Parent then
-		pcall(function()
-			rice.Parent = playerGui
-		end)
-	end
-	if not rice.Parent then
+	-- gethui()/CoreGui → PlayerGui; если ни один вариант недоступен — выходим.
+	Shared.ExecutorCompat.protectGui(rice)
+	local guiParent = Shared.GuiHost.parent(rice)
+	if not guiParent or not rice.Parent then
 		return nil
 	end
 	antiAfkGui = rice
@@ -4169,15 +4923,14 @@ local FARM_SPEED = 20
 local FARM_MIN_SPEED = 8
 local FARM_MAX_SPEED = 40
 local FARM_REACH = 0.5
-local FARM_RETOUCH = 1.5
-local FARM_MAX_RANGE = 400
-local FARM_MAX_Y_DIFF = 25
 local FARM_SCAN_CHUNK = 500
 local FARM_SWEEP_INTERVAL = 20
 local FARM_DRIFT = 6
-local FARM_STALL = 1.5
-local FARM_TOUCH_CHECK = 2
+local FARM_TOUCH_CHECK = 0.5 -- фоновое подтверждение касания, сек
+local FARM_READY_DELAY = 0.25 -- пауза перед повтором неудачной цели, сек
+local FARM_SKIP_TIME = 60 -- пропуск цели после FARM_FAIL_LIMIT неудач, сек
 local FARM_FAIL_LIMIT = 3
+local FARM_MAX_ITERATIONS = 8 -- сколько монет можно обработать за один кадр
 local FARM_RESET_COOLDOWN = 10
 local FARM_COLLECTED_TTL = 10
 local FARM_BAG_FULL = 50
@@ -4215,7 +4968,6 @@ local farmRecords = {}
 local farmScanner
 local farmNextSweepAt = 0
 local farmTarget
-local farmNextSelectAt = 0
 local farmLastCharacter
 local farmAutoReset = true -- полный мешок: ресет и фарм монет дальше
 local farmRole = "unknown"
@@ -4672,48 +5424,10 @@ local function installLegitFarm(page)
 		return best
 	end
 
-	-- firetouchinterest есть не во всех исполнителях и лежит в разных местах:
-	-- глобально, в syn/fluxus или в getgenv(). Ищем все варианты, но результат
-	-- запоминаем — незачем искать функцию на каждое касание.
-	local cachedTouch
-	local function touchFunction()
-		if cachedTouch then
-			return cachedTouch
-		end
-		if type(firetouchinterest) == "function" then
-			cachedTouch = firetouchinterest
-			return cachedTouch
-		end
-		local environment
-		if type(getgenv) == "function" then
-			local ok, value = pcall(getgenv)
-			if ok then environment = value end
-		end
-		if type(environment) ~= "table" then environment = _G end
-		if type(environment) == "table" then
-			if type(environment.firetouchinterest) == "function" then
-				cachedTouch = environment.firetouchinterest
-				return cachedTouch
-			end
-			for _, name in ipairs({"syn", "fluxus", "krnl"}) do
-				local library = environment[name]
-				if type(library) == "table" and type(library.firetouchinterest) == "function" then
-					cachedTouch = library.firetouchinterest
-					return cachedTouch
-				end
-			end
-		end
-		return nil
-	end
-
+	-- firetouchinterest ищется через Shared.ExecutorCompat (глобально, getgenv(), syn/fluxus/...),
+	-- вызовы идут через pcall с проверкой BasePart и явным state 0/1.
 	local function touch(part, hrp)
-		local fire = touchFunction()
-		if not fire then
-			return false
-		end
-		pcall(fire, hrp, part, 0)
-		pcall(fire, hrp, part, 1)
-		return true
+		return Shared.ExecutorCompat.touch(part, hrp)
 	end
 
 	local VICTIM_PARTS = {"HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso", "Head"}
@@ -4788,23 +5502,18 @@ local function installLegitFarm(page)
 
 	local function swing(knife)
 		pcall(function() knife:Activate() end)
-		if type(mouse1click) == "function" then pcall(mouse1click) end
-		if type(mouse1press) == "function" and type(mouse1release) == "function" then
-			pcall(mouse1press)
-			pcall(mouse1release)
-		end
+		Shared.ExecutorCompat.clickMouse()
 	end
 
 	local function hit(knife, handle, target)
-		local fire = touchFunction()
-		if fire and handle then
+		if handle and Shared.ExecutorCompat.hasTouch() then
 			for _, name in ipairs(VICTIM_PARTS) do
 				local part = target.character:FindFirstChild(name)
 				if part then
-					pcall(fire, handle, part, 0)
-					pcall(fire, handle, part, 1)
-					pcall(fire, part, handle, 0)
-					pcall(fire, part, handle, 1)
+					Shared.ExecutorCompat.fireTouch(handle, part, 0)
+					Shared.ExecutorCompat.fireTouch(handle, part, 1)
+					Shared.ExecutorCompat.fireTouch(part, handle, 0)
+					Shared.ExecutorCompat.fireTouch(part, handle, 1)
 				end
 			end
 		end
@@ -5173,6 +5882,7 @@ local function installLegitFarm(page)
 
 	local function setEnabled(value)
 		state.enabled = value == true
+		Shared.MigratedBridge.farmTimer.set("legit", state.enabled)
 		if state.enabled then
 			state.target = nil
 			state.count = 0
@@ -5201,6 +5911,9 @@ local function installLegitFarm(page)
 			connectEvents()
 			startScan()
 			renderStatus("жду начала раунда")
+			if not Shared.ExecutorCompat.hasTouch() then
+				renderStatus("нет API касаний (firetouchinterest)")
+			end
 		else
 			state.target = nil
 			releaseAlign()
@@ -5263,10 +5976,11 @@ local function installLegitFarm(page)
 	resetNow.AutoButtonColor = false
 	resetNow.Font = Enum.Font.GothamMedium
 	resetNow.TextSize = 13
-	resetNow.TextColor3 = THEME.accent
+	resetNow.TextColor3 = THEME.accentText or THEME.accent
 	resetNow.Text = "Ресетнуть сейчас"
 	resetNow.Parent = page
 	Instance.new("UICorner", resetNow).CornerRadius = UDim.new(0, 8)
+	addThemeTarget(resetNow, "BackgroundColor3", "surface")
 
 	resetNow.MouseEnter:Connect(function()
 		resetNow.BackgroundColor3 = THEME.surfaceSoft
@@ -5280,7 +5994,7 @@ local function installLegitFarm(page)
 	end)
 
 	table.insert(accentListeners, function()
-		resetNow.TextColor3 = THEME.accent
+		resetNow.TextColor3 = THEME.accentText or THEME.accent
 	end)
 
 	task.spawn(function()
@@ -5292,7 +6006,7 @@ local function installLegitFarm(page)
 				resetInfo.TextColor3 = THEME.muted
 				resetInfo.Text = "Убийца: авторесет заблокирован · работает автокилл"
 			elseif state.autoReset then
-				resetInfo.TextColor3 = THEME.accent
+				resetInfo.TextColor3 = THEME.accentText or THEME.accent
 				resetInfo.Text = "Авторесет: включён · сбросов " .. state.resetCount
 			else
 				resetInfo.TextColor3 = THEME.muted
@@ -5477,13 +6191,10 @@ local function farmFindTarget(position)
 			and not farmIsPending(part)
 			and not (farmCollected[part] and farmCollected[part] > now) then
 			local partPos = part.Position
-			local delta = partPos - position
-			local distance = delta.Magnitude
-			-- Не берём цели сильно выше/ниже персонажа: именно из-за них
-			-- он улетал в небо или проваливался далеко от карты.
-			if distance <= FARM_MAX_RANGE
-				and math.abs(delta.Y) <= FARM_MAX_Y_DIFF
-				and distance < bestDistance then
+			local distance = (partPos - position).Magnitude
+			-- Ноуклип: летим к ближайшей монете в любом направлении — без
+			-- ограничений по высоте и дальности, сквозь стены и полы.
+			if distance < bestDistance then
 				if part.Transparency < 0.99 and part.CanTouch then
 					record.pos = partPos
 					bestRecord = record
@@ -5591,109 +6302,12 @@ local function farmLieFrame(position)
 	return CFrame.new(position) * CFrame.Angles(math.rad(FARM_LIE_ANGLE), 0, 0)
 end
 
--- Пол под точкой: один луч вниз, части персонажа исключены, неколлидирующие
--- монеты и декор пропускаются. nil — под точкой пола нет.
-local function farmFloorY(character, position)
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = character and { character } or {}
-	params.RespectCanCollide = true
-	-- Старт чуть выше корня, а не над крышей: иначе луч цепляет потолок.
-	local hit = workspace:Raycast(position + Vector3.new(0, 1, 0), Vector3.new(0, -120, 0), params)
-	return hit and hit.Position.Y or nil
-end
-
--- Держит корень над полом: в стойке — по высоте ног, лёжа — по толщине корпуса.
--- snap = true ставит персонажа на пол принудительно (простой), иначе только
--- не даёт опуститься ниже допустимого уровня.
-local function farmGroundPosition(character, humanoid, hrp, position, standing, snap)
-	local floorY = farmFloorY(character, position)
-	if not floorY then
-		return position
-	end
-
-	local clearance
-	if standing then
-		local hip = humanoid and humanoid.HipHeight or 0
-		if hip <= 0 then
-			hip = hrp.Size.Y
-		end
-		clearance = hip + hrp.Size.Y * 0.5
-	else
-		clearance = math.max(hrp.Size.Z * 0.5 + 0.3, 1.2)
-	end
-
-	local minY = floorY + clearance
-	if snap or position.Y < minY then
-		return Vector3.new(position.X, minY, position.Z)
-	end
-	return position
-end
-
--- Ищем firetouchinterest в глобальном окружении, getgenv(), _G и библиотеках исполнителей.
-local farmTouchFn
-local function farmResolveTouch()
-	if type(firetouchinterest) == "function" then
-		return firetouchinterest
-	end
-
-	local environments = {}
-	if type(getgenv) == "function" then
-		local ok, env = pcall(getgenv)
-		if ok and type(env) == "table" then
-			environments[#environments + 1] = env
-		end
-	end
-	if type(_G) == "table" then
-		environments[#environments + 1] = _G
-	end
-
-	for _, env in ipairs(environments) do
-		if type(env.firetouchinterest) == "function" then
-			return env.firetouchinterest
-		end
-	end
-
-	local direct = {
-		syn = function() return syn end,
-		fluxus = function() return fluxus end,
-		krnl = function() return krnl end,
-	}
-	for _, name in ipairs({ "syn", "fluxus", "krnl" }) do
-		local library
-		local ok, value = pcall(direct[name])
-		if ok and type(value) == "table" then
-			library = value
-		end
-		if not library then
-			for _, env in ipairs(environments) do
-				if type(env[name]) == "table" then
-					library = env[name]
-					break
-				end
-			end
-		end
-		if type(library) == "table" and type(library.firetouchinterest) == "function" then
-			return library.firetouchinterest
-		end
-	end
-
-	return nil
-end
-
+-- Касание монеты через Shared.ExecutorCompat: pcall, проверка BasePart, явные state 0/1.
 local function farmTouch(part, hrp)
 	if not part or not part.Parent or not hrp or not hrp.Parent then
 		return false
 	end
-	if type(farmTouchFn) ~= "function" then
-		farmTouchFn = farmResolveTouch()
-	end
-	if type(farmTouchFn) ~= "function" then
-		return false
-	end
-	pcall(farmTouchFn, hrp, part, 0)
-	pcall(farmTouchFn, hrp, part, 1)
-	return true
+	return Shared.ExecutorCompat.touch(part, hrp)
 end
 
 local function farmStatsSnapshot()
@@ -6259,7 +6873,9 @@ local function farmUpdate(stepDt)
 
 	if farmStatusLabel and now - farmStatusAt >= 0.25 then
 		farmStatusAt = now
-		if farmResetPendingAt > 0 then
+		if not Shared.ExecutorCompat.hasTouch() then
+			farmStatusLabel.Text = "Фарм монет • нет API касаний (firetouchinterest)"
+		elseif farmResetPendingAt > 0 then
 			farmStatusLabel.Text = "Фарм монет • ресет..."
 		elseif farmRole == "murderer" and farmFullNote ~= "" then
 			farmStatusLabel.Text = farmFullNote
@@ -6322,7 +6938,6 @@ local function farmUpdate(stepDt)
 			local previous = farmLastCharacter
 			farmLastCharacter = nil
 			farmTarget = nil
-			farmNextSelectAt = 0
 			farmStopFlight(previous)
 		end
 		return
@@ -6334,7 +6949,6 @@ local function farmUpdate(stepDt)
 		end
 		farmLastCharacter = character
 		farmTarget = nil
-		farmNextSelectAt = 0
 		farmTrackCharacter(character)
 	end
 
@@ -6370,6 +6984,7 @@ local function farmUpdate(stepDt)
 		return
 	end
 
+	-- Ноуклип: части персонажа не сталкиваются ни с чем, пол не держит.
 	for part in pairs(farmCharacterParts) do
 		if part and part.Parent then
 			if farmCollisions[part] == nil then
@@ -6394,7 +7009,7 @@ local function farmUpdate(stepDt)
 		return
 	end
 
-	-- Подтверждение касаний: ждём исчезновения/смещения части или роста счётчика.
+	-- Подтверждение касаний в фоне: ждём исчезновения/смещения части или роста счётчика.
 	-- Неудачное касание не блокирует выбор следующей цели.
 	for index = #farmPendingTouches, 1, -1 do
 		local pending = farmPendingTouches[index]
@@ -6436,12 +7051,12 @@ local function farmUpdate(stepDt)
 			if record then
 				record.fails = (record.fails or 0) + 1
 				if record.fails >= FARM_FAIL_LIMIT then
-					-- Монета не исчезает после касаний: скорее всего это
+					-- Монета не исчезает после касаний: скорее всего, это
 					-- декорация. Пропускаем её, чтобы не залипать на ней.
 					record.fails = 0
-					record.readyAt = now + 60
-				elseif record.readyAt < now then
-					record.readyAt = now + 0.5
+					record.readyAt = now + FARM_SKIP_TIME
+				else
+					record.readyAt = now + FARM_READY_DELAY
 				end
 			end
 			if part and not farmFailParts[part] then
@@ -6451,6 +7066,7 @@ local function farmUpdate(stepDt)
 		end
 	end
 
+	-- Проверка текущей цели: исчезла/уехала — сбрасываем, без пауз и Stall-ожиданий.
 	if farmTarget then
 		local part = farmTarget.part
 		if not part or not part.Parent or part.Transparency >= 0.99 then
@@ -6471,52 +7087,54 @@ local function farmUpdate(stepDt)
 			farmTarget = nil
 		else
 			farmTarget.pos = part.Position
-			local distance = (farmTarget.pos - hrp.Position).Magnitude
-			if distance < farmTarget.best - 0.5 then
-				farmTarget.best = distance
-				farmTarget.progressAt = now
-			elseif now - farmTarget.progressAt > FARM_STALL then
-				farmTarget.readyAt = now + 1
-				farmTarget = nil
+		end
+	end
+
+	-- Движение без остановок: за кадр тратим FARM_SPEED * dt, долетаем до монеты,
+	-- жмём касание и остатком шага летим к следующей (до FARM_MAX_ITERATIONS).
+	local budget = FARM_SPEED * dt
+	local position = hrp.Position
+	local moved = false
+
+	for _ = 1, FARM_MAX_ITERATIONS do
+		if not farmTarget then
+			farmTarget = farmFindTarget(position)
+			if not farmTarget then
+				break
 			end
-		end
-	end
-
-	-- Следующая цель выбирается сразу, как только предыдущая подтверждена.
-	if not farmTarget and now >= farmNextSelectAt then
-		farmTarget = farmFindTarget(hrp.Position)
-		if farmTarget then
 			farmTarget.anchor = farmTarget.pos
-			farmTarget.best = (farmTarget.pos - hrp.Position).Magnitude
-			farmTarget.progressAt = now
-			farmTarget.attempts = farmTarget.attempts or 0
 			farmTarget.fails = farmTarget.fails or 0
-			farmNextSelectAt = now
-		else
-			farmNextSelectAt = now + 0.15
 		end
-	end
 
-	if farmTarget then
-		local targetPos = farmTarget.pos
-		local delta = targetPos - hrp.Position
+		local part = farmTarget.part
+		if not part or not part.Parent or part.Transparency >= 0.99 then
+			if part then
+				farmRecords[part] = nil
+				farmCollected[part] = now + FARM_COLLECTED_TTL
+			end
+			farmTarget = nil
+			continue
+		end
+
+		local targetPos = part.Position
+		farmTarget.pos = targetPos
+		local delta = targetPos - position
 		local distance = delta.Magnitude
 		local reach = FARM_REACH + (farmTarget.radius or 0)
-		local stepDistance = FARM_SPEED * dt
 
-		if distance <= stepDistance + reach then
-			-- Прилетаем в центр цели, но не ниже пола, и сразу сообщаем игре о касании.
-			local touchPos = farmGroundPosition(character, humanoid, hrp, targetPos, false, false)
-			hrp.CFrame = farmLieFrame(touchPos)
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.AssemblyAngularVelocity = Vector3.zero
-			local part = farmTarget.part
+		if distance <= reach or distance <= budget + reach then
+			-- Долетаем (или уже стоим) в зоне цели: тратим расстояние и жмём касание.
+			if distance > reach then
+				budget = math.max(0, budget - distance)
+			end
+			position = targetPos
+			moved = true
+			hrp.CFrame = farmLieFrame(position)
+			local statsBefore = farmStatsSnapshot()
 			local attempts = (farmTarget.attempts or 0) + 1
 			farmTarget.attempts = attempts
-			farmTarget.readyAt = now + FARM_TOUCH_CHECK + FARM_RETOUCH * math.min(attempts, 4)
-			local statsBefore = farmStatsSnapshot()
-			local fireStarted = farmTouch(part, hrp)
-			if fireStarted then
+			if farmTouch(part, hrp) then
+				farmTarget.readyAt = now + FARM_TOUCH_CHECK + FARM_READY_DELAY * math.min(attempts, 4)
 				farmPendingTouches[#farmPendingTouches + 1] = {
 					part = part,
 					pos = targetPos,
@@ -6531,38 +7149,34 @@ local function farmUpdate(stepDt)
 				farmTarget.fails = (farmTarget.fails or 0) + 1
 				if farmTarget.fails >= FARM_FAIL_LIMIT then
 					farmTarget.fails = 0
-					farmTarget.readyAt = now + 60
+					farmTarget.readyAt = now + FARM_SKIP_TIME
+				else
+					farmTarget.readyAt = now + FARM_READY_DELAY
 				end
 			end
 			farmTarget = nil
-			farmNextSelectAt = now
-			return
-		end
-
-		if distance > 0 then
-			-- Пошаговый полёт напрямую через CFrame со скоростью FARM_SPEED.
-			local nextPos = hrp.Position + Vector3.new(
-				delta.X / distance * stepDistance,
-				delta.Y / distance * stepDistance,
-				delta.Z / distance * stepDistance
+		else
+			-- До цели в этом кадре не долетаем: летим на весь оставшийся шаг.
+			position = position + Vector3.new(
+				delta.X / distance * budget,
+				delta.Y / distance * budget,
+				delta.Z / distance * budget
 			)
-			nextPos = farmGroundPosition(character, humanoid, hrp, nextPos, false, false)
-			hrp.CFrame = farmLieFrame(nextPos)
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.AssemblyAngularVelocity = Vector3.zero
-			return
+			moved = true
+			budget = 0
+			break
 		end
 	end
 
-	-- Цели нет: встаём ровно на пол и держим позицию, не проваливаясь.
-	local standPos = farmGroundPosition(character, humanoid, hrp, hrp.Position, true, true)
-	hrp.CFrame = CFrame.new(standPos)
+	-- Держим корень лёжа в текущей позиции: без прижима к полу и рейкастов.
+	hrp.CFrame = farmLieFrame(moved and position or hrp.Position)
 	hrp.AssemblyLinearVelocity = Vector3.zero
 	hrp.AssemblyAngularVelocity = Vector3.zero
 end
 
 local function farmStop()
 	farmRunning = false
+	Shared.MigratedBridge.farmTimer.set("home", false)
 
 	if farmStepConnection then
 		farmStepConnection:Disconnect()
@@ -6584,7 +7198,6 @@ local function farmStop()
 	farmScanner = nil
 	farmNextSweepAt = 0
 	farmTarget = nil
-	farmNextSelectAt = 0
 	local previousCharacter = farmLastCharacter
 	farmLastCharacter = nil
 	farmPendingTouches = {}
@@ -6643,9 +7256,9 @@ local function farmStart()
 	end
 
 	farmRunning = true
+	Shared.MigratedBridge.farmTimer.set("home", true)
 	farmRecords = {}
 	farmTarget = nil
-	farmNextSelectAt = 0
 	farmLastCharacter = nil
 	farmFlightActive = false
 	farmFlightCharacter = nil
@@ -6697,13 +7310,22 @@ local function farmStart()
 	end)
 end
 
-local autofarmButton = createToggleButton(mainPage, "Autofarm", false, function(state)
+local farmControl = {}
+
+local autofarmButton, setAutofarmButton = createToggleButton(mainPage, "Autofarm", false, function(state)
 	if state then
+		-- Взаимное исключение с New AutoFarm BETA: два фарма не летают одновременно.
+		if farmControl.newOff then
+			pcall(farmControl.newOff)
+		end
 		farmStart()
 	else
 		farmStop()
 	end
 end)
+farmControl.homeOff = function()
+	setAutofarmButton(false)
+end
 autofarmButton.LayoutOrder = 1
 
 local farmSettingsHeader = Instance.new("TextButton")
@@ -6762,13 +7384,13 @@ farmStatusLabel.BackgroundTransparency = 1
 farmStatusLabel.Font = Enum.Font.GothamMedium
 farmStatusLabel.TextSize = 12
 farmStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
-farmStatusLabel.TextColor3 = THEME.accent
+farmStatusLabel.TextColor3 = THEME.accentText or THEME.accent
 farmStatusLabel.Text = "Фарм монет • выключен"
 farmStatusLabel.LayoutOrder = 6
 farmStatusLabel.Parent = farmSettingsBody
 
 table.insert(accentListeners, function()
-	farmStatusLabel.TextColor3 = THEME.accent
+	farmStatusLabel.TextColor3 = THEME.accentText or THEME.accent
 end)
 
 local farmSettingsRows = {
@@ -6841,6 +7463,1160 @@ farmSettingsHeader.MouseLeave:Connect(function()
 end)
 setFarmSettingsOpen(true, true)
 
+-- ============================ New AutoFarm BETA ============================
+-- Новая вкладка «New AutoFarm BETA» (после «Pulse FARM»). Отдельный движок,
+-- не зависящий от старого Autofarm на «Главной»: плавный ноуклип-полёт стоя
+-- (персонаж R15 летит в обычной вертикальной стойке, без наклона),
+-- приоритет подземных монет, карточка статистики и авторесет при полном мешке.
+do
+	local function __nfInstall()
+	local newFarmPage = makeMigratedHost(pages.newfarm)
+
+	local NF_SPEED_DEFAULT = 20
+	local NF_SPEED_MIN = 8
+	local NF_SPEED_MAX = 40
+	local NF_REACH = 0.5
+	local NF_SCAN_CHUNK = 500
+	local NF_SWEEP_INTERVAL = 20
+	local NF_DRIFT = 6
+	local NF_TOUCH_CHECK = 0.5
+	local NF_READY_DELAY = 0.25
+	local NF_SKIP_TIME = 60
+	local NF_FAIL_LIMIT = 3
+	local NF_MAX_ITERATIONS = 8
+	local NF_UNDERGROUND_DEPTH = 8
+	local NF_RESET_COOLDOWN = 10
+	local NF_COLLECTED_TTL = 10
+	local NF_BAG_MIN = 10
+	local NF_BAG_MAX = 500
+	local NF_COIN_WORDS = { "coin", "монет", "moneda", "money", "cash" }
+	local NF_BAG_WORDS = { "меш", "сумк", "рюкзак", "инвентар", "bag", "inventory", "coin", "койн", "монет" }
+
+	local NF = {
+		speed = NF_SPEED_DEFAULT,
+		underground = false,
+		autoReset = true,
+		bagFull = 50,
+		running = false,
+		records = {},
+		target = nil,
+		pending = {},
+		collected = setmetatable({}, { __mode = "k" }),
+		failParts = setmetatable({}, { __mode = "k" }),
+		characterParts = {},
+		collisions = {},
+		lastCharacter = nil,
+		surfaceY = nil,
+		scanner = nil,
+		nextSweepAt = 0,
+		stepConnection = nil,
+		addedConnection = nil,
+		removedConnection = nil,
+		characterConnection = nil,
+		sessionCoins = 0,
+		runCoins = 0,
+		runSeconds = 0,
+		statMode = false,
+		coinTotal = nil,
+		watchAt = 0,
+		watchLast = nil,
+		statsGrowing = false,
+		statGainAt = 0,
+		fullLatch = false,
+		fullNote = "",
+		resetAt = 0,
+		resetCount = 0,
+		resetPendingAt = 0,
+		resetPendingCharacter = nil,
+		resetSawDead = false,
+		resetDeadAt = 0,
+		hudAt = 0,
+		hudCacheAt = -math.huge,
+		hudCache = {},
+		hudHits = 0,
+		hudClear = 0,
+		cardAt = 0,
+		statusAt = 0,
+	}
+
+	local statusLabel
+	local statAvg, statRun, statSession, statTime
+
+	local function nfSnapshot()
+		local snapshot = {}
+		local stats = player:FindFirstChild("leaderstats")
+		if not stats then
+			return snapshot
+		end
+		for _, child in ipairs(stats:GetChildren()) do
+			if child:IsA("ValueBase") then
+				local value = tonumber(child.Value)
+				if value then
+					snapshot[child.Name] = value
+				end
+			end
+		end
+		return snapshot
+	end
+
+	local function nfCoinTotal(snapshot)
+		local total = 0
+		local found = false
+		for name, value in pairs(snapshot) do
+			local lowered = farmLower(tostring(name))
+			for _, word in ipairs(NF_COIN_WORDS) do
+				if string.find(lowered, word, 1, true) then
+					total = total + value
+					found = true
+					break
+				end
+			end
+		end
+		return total, found
+	end
+
+	local function nfFormatDuration(total)
+		local farmTimer = Shared.MigratedBridge.farmTimer
+		if farmTimer and type(farmTimer.format) == "function" then
+			return farmTimer.format(total)
+		end
+		return "00:00"
+	end
+
+	local function nfRefreshCard()
+		if not statAvg then
+			return
+		end
+		local avg = 0
+		if NF.runSeconds >= 1 then
+			avg = math.floor(NF.runCoins / NF.runSeconds * 3600 + 0.5)
+		end
+		statAvg.Text = "Средний доход: " .. tostring(avg) .. " монет/ч"
+		statRun.Text = "Собрано за запуск: " .. tostring(NF.runCoins)
+		statSession.Text = "Собрано за сессию: " .. tostring(NF.sessionCoins)
+		statTime.Text = "Фарм идёт: " .. nfFormatDuration(NF.runSeconds)
+	end
+
+	local function nfSetStatus(text)
+		if statusLabel then
+			statusLabel.Text = text
+		end
+	end
+
+	local function nfAddRecord(part)
+		if not part or not part:IsA("BasePart") or not part.Parent then
+			return nil
+		end
+		local now = os.clock()
+		local collectedUntil = NF.collected[part]
+		if collectedUntil then
+			if collectedUntil > now then
+				return nil
+			end
+			NF.collected[part] = nil
+		end
+
+		local record = NF.records[part]
+		if record then
+			record.pos = part.Position
+			return record
+		end
+
+		local size = part.Size
+		record = {
+			part = part,
+			pos = part.Position,
+			radius = math.min(size.X, size.Y, size.Z) * 0.5,
+			readyAt = 0,
+			attempts = 0,
+			fails = 0,
+		}
+		NF.records[part] = record
+		return record
+	end
+
+	local function nfDropRecord(part)
+		if not part or not NF.records[part] then
+			return
+		end
+		NF.records[part] = nil
+		if NF.target and NF.target.part == part then
+			NF.target = nil
+		end
+	end
+
+	local function nfNewScanner()
+		local stack = { workspace }
+		local processed = 0
+
+		return coroutine.create(function()
+			while #stack > 0 do
+				local node = table.remove(stack)
+				if node and node.Parent then
+					local children = node:GetChildren()
+					if node ~= workspace.CurrentCamera and node ~= workspace.Terrain then
+						local record = NF.records[node]
+						if record then
+							record.pos = node.Position
+						elseif farmMatches(node) then
+							nfAddRecord(node)
+						end
+						for index = #children, 1, -1 do
+							stack[#stack + 1] = children[index]
+						end
+					end
+				end
+				processed = processed + 1
+				if processed % NF_SCAN_CHUNK == 0 then
+					coroutine.yield()
+				end
+			end
+		end)
+	end
+
+	local function nfResumeScanner(now)
+		if NF.scanner then
+			if coroutine.status(NF.scanner) == "suspended" then
+				local ok = coroutine.resume(NF.scanner)
+				if not ok then
+					NF.scanner = nil
+				end
+				return
+			end
+			NF.scanner = nil
+		end
+
+		if now >= NF.nextSweepAt then
+			NF.scanner = nfNewScanner()
+			NF.nextSweepAt = now + NF_SWEEP_INTERVAL
+		end
+	end
+
+	local function nfIsPending(part)
+		for index = 1, #NF.pending do
+			if NF.pending[index].part == part then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function nfIsUnderground(pos)
+		return NF.surfaceY ~= nil and pos.Y < NF.surfaceY - NF_UNDERGROUND_DEPTH
+	end
+
+	-- Приоритет: при включённом «Подземном фарме» сначала монеты под полом,
+	-- при выключенном — сначала на поверхности; если приоритетных нет,
+	-- берём остальные, поэтому фарм никогда не встаёт.
+	local function nfFindTarget(position)
+		local now = os.clock()
+		local bestRecord
+		local bestDistance = math.huge
+		local bestPriority = 2
+		local wantUnder = NF.underground == true
+
+		for part, record in pairs(NF.records) do
+			if not part or not part.Parent or not part:IsA("BasePart") then
+				if part then
+					NF.records[part] = nil
+				end
+			elseif record.readyAt <= now
+				and not nfIsPending(part)
+				and not (NF.collected[part] and NF.collected[part] > now) then
+				local partPos = part.Position
+				if part.Transparency < 0.99 and part.CanTouch then
+					record.pos = partPos
+					local priority = if nfIsUnderground(partPos) == wantUnder then 0 else 1
+					local distance = (partPos - position).Magnitude
+					if priority < bestPriority or (priority == bestPriority and distance < bestDistance) then
+						bestRecord = record
+						bestDistance = distance
+						bestPriority = priority
+					end
+				else
+					NF.records[part] = nil
+				end
+			end
+		end
+
+		if bestRecord then
+			bestRecord.pos = bestRecord.part.Position
+			return bestRecord
+		end
+		return nil
+	end
+
+	local function nfTrackCharacter(character)
+		if NF.characterConnection then
+			NF.characterConnection:Disconnect()
+			NF.characterConnection = nil
+		end
+
+		for part in pairs(NF.collisions) do
+			if not part.Parent then
+				NF.collisions[part] = nil
+			end
+		end
+
+		NF.characterParts = {}
+		if not character then
+			return
+		end
+
+		for _, part in ipairs(character:GetDescendants()) do
+			if part:IsA("BasePart") then
+				NF.characterParts[part] = true
+				if NF.collisions[part] == nil then
+					NF.collisions[part] = part.CanCollide
+				end
+			end
+		end
+
+		NF.characterConnection = character.DescendantAdded:Connect(function(part)
+			if part:IsA("BasePart") then
+				NF.characterParts[part] = true
+				if NF.collisions[part] == nil then
+					NF.collisions[part] = part.CanCollide
+				end
+			end
+		end)
+	end
+
+	local function nfRestoreCollisions()
+		local old = NF.collisions
+		NF.collisions = {}
+		for part, canCollide in pairs(old) do
+			if part and part.Parent then
+				pcall(function()
+					part.CanCollide = canCollide
+				end)
+			end
+		end
+	end
+
+	local function nfStopFlight(targetCharacter)
+		nfRestoreCollisions()
+		local character = targetCharacter or player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local hrp = character and character:FindFirstChild("HumanoidRootPart")
+		if hrp and hrp:IsA("BasePart") then
+			pcall(function()
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+			end)
+		end
+		if humanoid then
+			pcall(function()
+				humanoid.PlatformStand = false
+				humanoid.AutoRotate = true
+			end)
+		end
+	end
+
+	-- Стойка R15: персонаж летит вертикально, как будто просто стоит и двигается,
+	-- без наклона/поворота (CFrame.new(position) — единичный поворот, Y вверх).
+	local function nfStandFrame(position)
+		return CFrame.new(position)
+	end
+
+	local function nfTouch(part, hrp)
+		if not part or not part.Parent or not hrp or not hrp.Parent then
+			return false
+		end
+		return Shared.ExecutorCompat.touch(part, hrp)
+	end
+
+	local function nfCollectHud(now)
+		if now - NF.hudCacheAt < 0.25 then
+			return NF.hudCache
+		end
+		NF.hudCacheAt = now
+		local list = {}
+		local function scan(node)
+			for _, child in ipairs(node:GetChildren()) do
+				if child ~= gui then
+					if child:IsA("GuiObject") then
+						if child.Visible then
+							if child:IsA("TextLabel") or child:IsA("TextButton") then
+								list[#list + 1] = child
+							end
+							scan(child)
+						end
+					else
+						scan(child)
+					end
+				end
+			end
+		end
+		scan(playerGui)
+		NF.hudCache = list
+		return list
+	end
+
+	local function nfLabelVisible(label)
+		local node = label
+		while node and node ~= playerGui do
+			if node:IsA("GuiObject") and not node.Visible then
+				return false
+			end
+			node = node.Parent
+		end
+		return true
+	end
+
+	local function nfHasWord(text, words)
+		for _, word in ipairs(words) do
+			if string.find(text, word, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function nfLabelIsFull(text)
+		if type(text) ~= "string" or #text == 0 or #text > 64 then
+			return false
+		end
+		local lowered = farmLower(text)
+		if string.find(lowered, "полон", 1, true)
+			or string.find(lowered, "переполн", 1, true)
+			or string.find(lowered, "нет места", 1, true)
+			or string.find(lowered, "no space", 1, true) then
+			return true
+		end
+		local bag = nfHasWord(lowered, NF_BAG_WORDS)
+		if bag and (string.find(lowered, "полн", 1, true) or string.find(lowered, "full", 1, true)) then
+			return true
+		end
+		if bag then
+			local current, maximum = string.match(lowered, "(%d+)%s*/%s*(%d+)")
+			if current and maximum and tonumber(maximum) == NF.bagFull and tonumber(current) >= tonumber(maximum) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function nfHudFull(now)
+		if now - NF.hudAt < 0.5 then
+			return false
+		end
+		NF.hudAt = now
+
+		local hit = false
+		for _, label in ipairs(nfCollectHud(now)) do
+			if label.Parent
+				and label.Visible
+				and label.TextTransparency < 0.9
+				and nfLabelVisible(label)
+				and nfLabelIsFull(label.Text) then
+				hit = true
+				break
+			end
+		end
+
+		if hit then
+			NF.hudHits = NF.hudHits + 1
+			NF.hudClear = 0
+		else
+			NF.hudHits = 0
+			NF.hudClear = NF.hudClear + 1
+			if NF.hudClear >= 2 then
+				NF.fullLatch = false
+			end
+		end
+
+		if hit and not NF.fullLatch then
+			NF.fullLatch = true
+			NF.fullNote = "мешок полон: " .. tostring(NF.bagFull) .. " (HUD)"
+			return true
+		end
+		return false
+	end
+
+	local function nfIsMurderer()
+		local nodes = { player, player.Character }
+		for _, node in ipairs(nodes) do
+			if node then
+				for _, attribute in ipairs({ "Role", "role", "RoleName" }) do
+					local value = node:GetAttribute(attribute)
+					if type(value) == "string" then
+						local lowered = farmLower(value)
+						if string.find(lowered, "murder", 1, true)
+							or string.find(lowered, "убийц", 1, true)
+							or string.find(lowered, "маньяк", 1, true) then
+							return true
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function nfKillCharacter()
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not character or not humanoid then
+			return false
+		end
+		if humanoid.Health <= 0 then
+			return true
+		end
+
+		local function dead()
+			return humanoid.Health <= 0
+		end
+
+		pcall(function()
+			humanoid.Health = 0
+		end)
+		if dead() then
+			return true
+		end
+		pcall(function()
+			humanoid:TakeDamage(humanoid.MaxHealth * 10 + 1e6)
+		end)
+		if dead() then
+			return true
+		end
+		pcall(function()
+			humanoid:ChangeState(Enum.HumanoidStateType.Dead)
+		end)
+		if dead() then
+			return true
+		end
+		pcall(function()
+			character:BreakJoints()
+		end)
+		return dead()
+	end
+
+	local function nfRequestReset(now, note)
+		if now < NF.resetAt then
+			return false
+		end
+		if nfIsMurderer() then
+			NF.fullNote = "ты убийца — ресет не нужен"
+			return false
+		end
+
+		local character = player.Character
+		NF.failParts = setmetatable({}, { __mode = "k" })
+		NF.pending = {}
+		NF.hudHits = 0
+		NF.hudClear = 0
+		NF.hudCacheAt = -math.huge
+		NF.hudCache = {}
+		NF.watchAt = 0
+		NF.watchLast = nil
+		NF.statsGrowing = false
+		NF.statGainAt = 0
+		NF.target = nil
+		for _, record in pairs(NF.records) do
+			record.readyAt = 0
+			record.attempts = 0
+			record.fails = 0
+		end
+
+		if not nfKillCharacter() then
+			NF.fullLatch = false
+			NF.resetAt = now + 1
+			NF.fullNote = "не смог зареспавнить"
+			return false
+		end
+
+		NF.resetAt = now + NF_RESET_COOLDOWN
+		NF.fullLatch = true
+		NF.fullNote = note or ""
+		NF.resetPendingAt = now
+		NF.resetPendingCharacter = character
+		NF.resetSawDead = false
+		NF.resetDeadAt = 0
+		return true
+	end
+
+	local function nfUpdate(stepDt)
+		if not NF.running then
+			return
+		end
+
+		local now = os.clock()
+		local dt = tonumber(stepDt) or (1 / 60)
+		if dt <= 0 then
+			dt = 1 / 60
+		elseif dt > 0.1 then
+			dt = 0.1
+		end
+		NF.runSeconds = NF.runSeconds + dt
+		nfResumeScanner(now)
+
+		-- Статистика: дельта «монетных» leaderstats; если их нет — считаем
+		-- подтверждённые касания (в блоке pending ниже).
+		local snapshot = nfSnapshot()
+		local total, found = nfCoinTotal(snapshot)
+		if found then
+			if not NF.statMode then
+				NF.statMode = true
+				NF.coinTotal = total
+			end
+			if NF.coinTotal == nil then
+				NF.coinTotal = total
+			end
+			local delta = total - NF.coinTotal
+			NF.coinTotal = total
+			if delta > 0 then
+				NF.sessionCoins = NF.sessionCoins + delta
+				NF.runCoins = NF.runCoins + delta
+				NF.statsGrowing = true
+				NF.statGainAt = now
+			end
+		end
+
+		if statusLabel and now - NF.statusAt >= 0.25 then
+			NF.statusAt = now
+			local text
+			if not Shared.ExecutorCompat.hasTouch() then
+				text = "New AutoFarm • нет API касаний (firetouchinterest)"
+			elseif NF.resetPendingAt > 0 then
+				text = "New AutoFarm • ресет..."
+			elseif string.find(NF.fullNote, "убийца", 1, true) then
+				text = "New AutoFarm • " .. NF.fullNote
+			else
+				text = "New AutoFarm • идёт сбор • ресетов: " .. tostring(NF.resetCount)
+			end
+			if statusLabel.Text ~= text then
+				statusLabel.Text = text
+			end
+		end
+
+		if now - NF.cardAt >= 0.25 then
+			NF.cardAt = now
+			nfRefreshCard()
+		end
+
+		-- Подтверждение авторесета: персонаж реально сменился/возродился.
+		if NF.resetPendingAt > 0 then
+			local current = player.Character
+			local currentHumanoid = current and current:FindFirstChildOfClass("Humanoid")
+			if current ~= NF.resetPendingCharacter
+				or not currentHumanoid
+				or currentHumanoid.Health <= 0 then
+				if not NF.resetSawDead then
+					NF.resetSawDead = true
+					NF.resetDeadAt = now
+				end
+			end
+
+			if current ~= NF.resetPendingCharacter then
+				NF.resetPendingAt = 0
+				NF.resetSawDead = false
+				NF.resetCount = NF.resetCount + 1
+				NF.fullLatch = false
+			elseif NF.resetSawDead and currentHumanoid and currentHumanoid.Health > 0 then
+				if now - NF.resetDeadAt >= 0.5 then
+					NF.resetPendingAt = 0
+					NF.resetSawDead = false
+					NF.resetCount = NF.resetCount + 1
+					NF.fullLatch = false
+				else
+					NF.resetPendingAt = 0
+					NF.resetSawDead = false
+					NF.fullLatch = false
+					NF.resetAt = now + 1
+					NF.fullNote = "ресет не сработал"
+				end
+			elseif now - NF.resetPendingAt > 8 then
+				NF.resetPendingAt = 0
+				NF.resetSawDead = false
+				NF.fullLatch = false
+				NF.resetAt = now + 1
+				NF.fullNote = "ресет не сработал"
+			end
+		end
+
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local hrp = character and character:FindFirstChild("HumanoidRootPart")
+
+		if not character or not humanoid or not hrp or not hrp:IsA("BasePart") or humanoid.Health <= 0 then
+			if NF.lastCharacter then
+				local previous = NF.lastCharacter
+				NF.lastCharacter = nil
+				NF.target = nil
+				nfStopFlight(previous)
+			end
+			return
+		end
+
+		if NF.lastCharacter ~= character then
+			if NF.lastCharacter then
+				nfStopFlight(NF.lastCharacter)
+			end
+			NF.lastCharacter = character
+			NF.target = nil
+			nfTrackCharacter(character)
+			-- Порог подземного приоритета: Y персонажа после спавна минус 8 студов.
+			NF.surfaceY = hrp.Position.Y
+		end
+
+		-- Резервное определение полного мешка по счётчику.
+		if now - NF.watchAt >= 1 then
+			NF.watchAt = now
+			if found then
+				local previous = NF.watchLast
+				if previous ~= nil then
+					if total > previous then
+						NF.statGainAt = now
+					elseif total == previous
+						and total >= NF.bagFull
+						and NF.statsGrowing
+						and now - NF.statGainAt >= 8
+						and NF.autoReset
+						and not NF.fullLatch then
+						NF.watchLast = total
+						if nfRequestReset(now, "счётчик " .. tostring(total) .. " замер на " .. tostring(NF.bagFull)) then
+							return
+						end
+					end
+				end
+				NF.watchLast = total
+			end
+		end
+
+		if NF.autoReset and nfHudFull(now) then
+			if nfRequestReset(now, NF.fullNote ~= "" and NF.fullNote or "написано «полный мешок»") then
+				return
+			end
+		end
+
+		-- Ноуклип: части персонажа не сталкиваются ни с чем, пол не держит.
+		for part in pairs(NF.characterParts) do
+			if part and part.Parent then
+				if NF.collisions[part] == nil then
+					NF.collisions[part] = part.CanCollide
+				end
+				if part.CanCollide then
+					part.CanCollide = false
+				end
+			else
+				NF.characterParts[part] = nil
+			end
+		end
+
+		if not humanoid.PlatformStand then
+			humanoid.PlatformStand = true
+		end
+		if humanoid.AutoRotate then
+			humanoid.AutoRotate = false
+		end
+
+		-- Подтверждение касаний в фоне: цель исчезла/сдвинулась или вырос счётчик.
+		for index = #NF.pending, 1, -1 do
+			local pending = NF.pending[index]
+			local part = pending.part
+			local collected = false
+			if not part or not part.Parent then
+				collected = true
+			elseif part.Transparency >= 0.99 or (part.Position - pending.pos).Magnitude > NF_DRIFT then
+				collected = true
+			elseif pending.stats then
+				local current = nfSnapshot()
+				for name, value in pairs(current) do
+					local before = pending.stats[name]
+					if before and value > before then
+						collected = true
+						break
+					end
+				end
+			end
+
+			if collected then
+				table.remove(NF.pending, index)
+				NF.failParts = setmetatable({}, { __mode = "k" })
+				if part then
+					NF.records[part] = nil
+					NF.collected[part] = now + NF_COLLECTED_TTL
+				end
+				if not NF.statMode then
+					NF.sessionCoins = NF.sessionCoins + 1
+					NF.runCoins = NF.runCoins + 1
+				end
+			elseif now - pending.at >= NF_TOUCH_CHECK then
+				table.remove(NF.pending, index)
+				local record = NF.records[part]
+				if record then
+					record.fails = (record.fails or 0) + 1
+					if record.fails >= NF_FAIL_LIMIT then
+						record.fails = 0
+						record.readyAt = now + NF_SKIP_TIME
+					else
+						record.readyAt = now + NF_READY_DELAY
+					end
+				end
+			end
+		end
+
+		-- Проверка текущей цели: исчезла/уехала — сбрасываем без пауз.
+		if NF.target then
+			local part = NF.target.part
+			if not part or not part.Parent or part.Transparency >= 0.99 then
+				if part then
+					NF.records[part] = nil
+					NF.collected[part] = now + NF_COLLECTED_TTL
+				end
+				NF.target = nil
+			elseif (part.Position - NF.target.anchor).Magnitude > NF_DRIFT then
+				NF.target.pos = part.Position
+				NF.target.readyAt = now + 10
+				NF.target = nil
+			else
+				NF.target.pos = part.Position
+			end
+		end
+
+		-- Движение без остановок: бюджет speed * dt; остаток шага идёт следующей монете.
+		local budget = NF.speed * dt
+		local position = hrp.Position
+		local moved = false
+
+		for _ = 1, NF_MAX_ITERATIONS do
+			if not NF.target then
+				NF.target = nfFindTarget(position)
+				if not NF.target then
+					break
+				end
+				NF.target.anchor = NF.target.pos
+			end
+
+			local part = NF.target.part
+			if not part or not part.Parent or part.Transparency >= 0.99 then
+				if part then
+					NF.records[part] = nil
+					NF.collected[part] = now + NF_COLLECTED_TTL
+				end
+				NF.target = nil
+				continue
+			end
+
+			local targetPos = part.Position
+			NF.target.pos = targetPos
+			local delta = targetPos - position
+			local distance = delta.Magnitude
+			local reach = NF_REACH + (NF.target.radius or 0)
+
+			if distance <= reach or distance <= budget + reach then
+				if distance > reach then
+					budget = math.max(0, budget - distance)
+				end
+				position = targetPos
+				moved = true
+				hrp.CFrame = nfStandFrame(position)
+				local statsBefore = nfSnapshot()
+				local attempts = (NF.target.attempts or 0) + 1
+				NF.target.attempts = attempts
+				if nfTouch(part, hrp) then
+					NF.target.readyAt = now + NF_TOUCH_CHECK + NF_READY_DELAY * math.min(attempts, 4)
+					NF.pending[#NF.pending + 1] = {
+						part = part,
+						pos = targetPos,
+						at = now,
+						stats = statsBefore,
+					}
+					if #NF.pending > 8 then
+						table.remove(NF.pending, 1)
+					end
+				else
+					NF.target.fails = (NF.target.fails or 0) + 1
+					if NF.target.fails >= NF_FAIL_LIMIT then
+						NF.target.fails = 0
+						NF.target.readyAt = now + NF_SKIP_TIME
+					else
+						NF.target.readyAt = now + NF_READY_DELAY
+					end
+				end
+				NF.target = nil
+			else
+				position = position + Vector3.new(
+					delta.X / distance * budget,
+					delta.Y / distance * budget,
+					delta.Z / distance * budget
+				)
+				moved = true
+				budget = 0
+				break
+			end
+		end
+
+		hrp.CFrame = nfStandFrame(moved and position or hrp.Position)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+	end
+
+	local function nfStop()
+		NF.running = false
+		Shared.MigratedBridge.farmTimer.set("newfarm", false)
+
+		if NF.stepConnection then
+			NF.stepConnection:Disconnect()
+			NF.stepConnection = nil
+		end
+		if NF.addedConnection then
+			NF.addedConnection:Disconnect()
+			NF.addedConnection = nil
+		end
+		if NF.removedConnection then
+			NF.removedConnection:Disconnect()
+			NF.removedConnection = nil
+		end
+		if NF.characterConnection then
+			NF.characterConnection:Disconnect()
+			NF.characterConnection = nil
+		end
+
+		NF.scanner = nil
+		NF.nextSweepAt = 0
+		NF.target = nil
+		local previousCharacter = NF.lastCharacter
+		NF.lastCharacter = nil
+		NF.surfaceY = nil
+		NF.pending = {}
+		NF.collected = setmetatable({}, { __mode = "k" })
+		NF.failParts = setmetatable({}, { __mode = "k" })
+		NF.hudAt = 0
+		NF.hudHits = 0
+		NF.hudClear = 0
+		NF.hudCacheAt = -math.huge
+		NF.hudCache = {}
+		NF.fullLatch = false
+		NF.statsGrowing = false
+		NF.statGainAt = 0
+		NF.resetPendingAt = 0
+		NF.resetPendingCharacter = nil
+		NF.resetSawDead = false
+		NF.resetDeadAt = 0
+		NF.watchAt = 0
+		NF.watchLast = nil
+		NF.records = {}
+		NF.resetCount = 0
+		NF.fullNote = ""
+		NF.coinTotal = nil
+		NF.statMode = false
+		nfStopFlight(previousCharacter)
+		NF.collisions = {}
+		NF.characterParts = {}
+		NF.cardAt = 0
+		NF.statusAt = 0
+		nfRefreshCard()
+		nfSetStatus("New AutoFarm • выключен")
+	end
+
+	local function nfStart()
+		if NF.running then
+			nfStop()
+		end
+
+		if NF.stepConnection then
+			NF.stepConnection:Disconnect()
+			NF.stepConnection = nil
+		end
+		if NF.addedConnection then
+			NF.addedConnection:Disconnect()
+			NF.addedConnection = nil
+		end
+		if NF.removedConnection then
+			NF.removedConnection:Disconnect()
+			NF.removedConnection = nil
+		end
+		if NF.characterConnection then
+			NF.characterConnection:Disconnect()
+			NF.characterConnection = nil
+		end
+
+		NF.running = true
+		Shared.MigratedBridge.farmTimer.set("newfarm", true)
+		NF.records = {}
+		NF.target = nil
+		NF.lastCharacter = nil
+		NF.surfaceY = nil
+		NF.pending = {}
+		NF.collected = setmetatable({}, { __mode = "k" })
+		NF.failParts = setmetatable({}, { __mode = "k" })
+		NF.hudAt = 0
+		NF.hudHits = 0
+		NF.hudClear = 0
+		NF.hudCacheAt = -math.huge
+		NF.hudCache = {}
+		NF.fullLatch = false
+		NF.fullNote = ""
+		NF.resetAt = 0
+		NF.resetCount = 0
+		NF.resetPendingAt = 0
+		NF.resetPendingCharacter = nil
+		NF.resetSawDead = false
+		NF.resetDeadAt = 0
+		NF.watchAt = 0
+		NF.watchLast = nil
+		NF.statsGrowing = false
+		NF.statGainAt = 0
+		NF.coinTotal = nil
+		NF.statMode = false
+		NF.runCoins = 0
+		NF.runSeconds = 0
+		NF.cardAt = 0
+		NF.statusAt = 0
+
+		local snapshot = nfSnapshot()
+		local total, found = nfCoinTotal(snapshot)
+		if found then
+			NF.statMode = true
+			NF.coinTotal = total
+		end
+
+		nfRefreshCard()
+		nfSetStatus("New AutoFarm • идёт сбор")
+		NF.scanner = nfNewScanner()
+		NF.nextSweepAt = os.clock() + NF_SWEEP_INTERVAL
+
+		NF.addedConnection = workspace.DescendantAdded:Connect(function(part)
+			if NF.running and farmMatches(part) then
+				nfAddRecord(part)
+			end
+		end)
+		NF.removedConnection = workspace.DescendantRemoving:Connect(function(part)
+			if part then
+				nfDropRecord(part)
+			end
+		end)
+
+		NF.stepConnection = RunService.Stepped:Connect(function(_, stepDt)
+			nfUpdate(stepDt)
+		end)
+	end
+
+	-- Карточка статистики (как в референсе): доход в час, за запуск, за сессию, время.
+	local statsCard = Instance.new("Frame")
+	statsCard.Name = "NewFarmStats"
+	statsCard.Size = UDim2.new(1, 0, 0, 108)
+	statsCard.BackgroundColor3 = THEME.surface
+	statsCard.BorderSizePixel = 0
+	statsCard.LayoutOrder = 1
+	statsCard.Parent = newFarmPage
+	Instance.new("UICorner", statsCard).CornerRadius = UDim.new(0, 8)
+	addThemeTarget(statsCard, "BackgroundColor3", "surface")
+
+	local statsTitle = Instance.new("TextLabel")
+	statsTitle.Name = "Title"
+	statsTitle.Position = UDim2.fromOffset(14, 8)
+	statsTitle.Size = UDim2.new(1, -28, 0, 18)
+	statsTitle.BackgroundTransparency = 1
+	statsTitle.Font = Enum.Font.GothamBold
+	statsTitle.TextSize = 14
+	statsTitle.TextXAlignment = Enum.TextXAlignment.Left
+	statsTitle.TextColor3 = THEME.text
+	statsTitle.Text = "New AutoFarm BETA"
+	statsTitle.Parent = statsCard
+
+	local function newStatLine(name, y)
+		local label = Instance.new("TextLabel")
+		label.Name = name
+		label.Position = UDim2.fromOffset(14, y)
+		label.Size = UDim2.new(1, -28, 0, 16)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.GothamMedium
+		label.TextSize = 12
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.TextColor3 = THEME.text
+		label.Text = ""
+		label.Parent = statsCard
+		return label
+	end
+
+	statAvg = newStatLine("Average", 30)
+	statRun = newStatLine("Run", 46)
+	statSession = newStatLine("Session", 62)
+	statTime = newStatLine("Time", 78)
+	statAvg.TextColor3 = THEME.accentText or THEME.accent
+	table.insert(accentListeners, function()
+		statAvg.TextColor3 = THEME.accentText or THEME.accent
+	end)
+
+	local newFarmButton, setNewFarmButton = createToggleButton(newFarmPage, "Включить New AutoFarm", false, function(state)
+		if state then
+			-- Взаимное исключение со старым Autofarm на «Главной».
+			if farmControl.homeOff then
+				pcall(farmControl.homeOff)
+			end
+			nfStart()
+		else
+			nfStop()
+		end
+	end)
+	newFarmButton.Name = "NewFarmToggle"
+	newFarmButton.LayoutOrder = 2
+	farmControl.newOff = function()
+		setNewFarmButton(false)
+	end
+
+	local newSpeedRow = createSlider(newFarmPage, "Скорость фарма", NF_SPEED_MIN, NF_SPEED_MAX, NF_SPEED_DEFAULT, function(value)
+		NF.speed = math.floor(value + 0.5)
+	end)
+	newSpeedRow.LayoutOrder = 3
+
+	local newSpeedHint = Instance.new("TextLabel")
+	newSpeedHint.Name = "SpeedHint"
+	newSpeedHint.Size = UDim2.new(1, 0, 0, 16)
+	newSpeedHint.BackgroundTransparency = 1
+	newSpeedHint.Font = Enum.Font.Gotham
+	newSpeedHint.TextSize = 11
+	newSpeedHint.TextXAlignment = Enum.TextXAlignment.Left
+	newSpeedHint.TextColor3 = THEME.muted
+	newSpeedHint.Text = "Студ/сек · рекомендуется до 20"
+	newSpeedHint.LayoutOrder = 4
+	newSpeedHint.Parent = newFarmPage
+
+	local newUndergroundRow = createToggle(newFarmPage, "Подземный фарм", false, function(state)
+		NF.underground = state == true
+	end)
+	newUndergroundRow.Name = "UndergroundFarm"
+	newUndergroundRow.LayoutOrder = 5
+
+	local newBagRow = createSlider(newFarmPage, "Мешок полон на", NF_BAG_MIN, NF_BAG_MAX, NF.bagFull, function(value)
+		NF.bagFull = math.floor(value + 0.5)
+	end)
+	newBagRow.LayoutOrder = 6
+
+	local newAutoResetRow = createToggle(newFarmPage, "Авторесет при полном мешке", true, function(state)
+		NF.autoReset = state == true
+		NF.fullLatch = false
+		if not NF.autoReset then
+			NF.fullNote = ""
+		end
+	end)
+	newAutoResetRow.LayoutOrder = 7
+
+	statusLabel = Instance.new("TextLabel")
+	statusLabel.Name = "NewFarmStatus"
+	statusLabel.Size = UDim2.new(1, 0, 0, 28)
+	statusLabel.BackgroundTransparency = 1
+	statusLabel.Font = Enum.Font.GothamMedium
+	statusLabel.TextSize = 12
+	statusLabel.TextWrapped = true
+	statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+	statusLabel.TextColor3 = THEME.accentText or THEME.accent
+	statusLabel.Text = "New AutoFarm • выключен"
+	statusLabel.LayoutOrder = 8
+	statusLabel.Parent = newFarmPage
+
+	table.insert(accentListeners, function()
+		statusLabel.TextColor3 = THEME.accentText or THEME.accent
+	end)
+
+	nfRefreshCard()
+	end
+	__nfInstall()
+end
+
 local antiAfkConnection
 local antiAfkToken = 0
 
@@ -6866,9 +8642,19 @@ local function setAntiAfk(state)
 	end
 
 	antiAfkConnection = player.Idled:Connect(function()
-		VirtualUser:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+		local virtualUser = VirtualUser or Shared.ExecutorCompat.virtualUser()
+		if not virtualUser then
+			return
+		end
+		local cam = workspace.CurrentCamera
+		local camFrame = (cam and cam.CFrame) or CFrame.new()
+		pcall(function()
+			virtualUser:Button2Down(Vector2.new(0, 0), camFrame)
+		end)
 		task.wait(1)
-		VirtualUser:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+		pcall(function()
+			virtualUser:Button2Up(Vector2.new(0, 0), camFrame)
+		end)
 	end)
 
 	local token = antiAfkToken
@@ -6921,6 +8707,7 @@ local function createSocialRow(order, text)
 	row.LayoutOrder = order
 	row.Parent = socialPage
 	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+	addThemeTarget(row, "BackgroundColor3", "surface")
 	local padding = Instance.new("UIPadding")
 	padding.PaddingLeft = UDim.new(0, 14)
 	padding.Parent = row
@@ -6957,7 +8744,7 @@ local function pfInstallPulseFarm()
 		if name == "Warning" then return Color3.fromRGB(255, 176, 32) end
 		if name == "Success" then return Color3.fromRGB(88, 214, 141) end
 		if name == "Info" then return Color3.fromRGB(96, 170, 255) end
-		if name == "Accent" then return THEME.accent end
+		if name == "Accent" then return THEME.accentText or THEME.accent end
 		return THEME.text
 	end
 
@@ -6976,6 +8763,7 @@ local function pfInstallPulseFarm()
 		frame.ZIndex = 60
 		frame.Parent = gui
 		Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+		addThemeTarget(frame, "BackgroundColor3", "surface")
 		local stroke = Instance.new("UIStroke")
 		stroke.Color = options.Kind == "error" and Color3.fromRGB(255, 96, 96)
 			or (options.Kind == "success" and Color3.fromRGB(88, 214, 141) or THEME.accent)
@@ -7019,6 +8807,7 @@ local function pfInstallPulseFarm()
 		row.LayoutOrder = nextOrder()
 		row.Parent = page
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+		addThemeTarget(row, "BackgroundColor3", "surface")
 
 		local label = Instance.new("TextLabel")
 		label.Position = UDim2.fromOffset(14, 8)
@@ -7046,6 +8835,7 @@ local function pfInstallPulseFarm()
 		box.Text = tostring(options.Default or "")
 		box.Parent = row
 		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+		addThemeTarget(box, "BackgroundColor3", "surfaceSoft")
 		local padding = Instance.new("UIPadding")
 		padding.PaddingLeft = UDim.new(0, 8)
 		padding.Parent = box
@@ -7087,6 +8877,7 @@ local function pfInstallPulseFarm()
 			card.LayoutOrder = nextOrder()
 			card.Parent = frame
 			Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
+			addThemeTarget(card, "BackgroundColor3", "surface")
 			local name = Instance.new("TextLabel")
 			name.Position = UDim2.fromOffset(12, 8)
 			name.Size = UDim2.new(1, -24, 0, 14)
@@ -7202,6 +8993,7 @@ local function pfInstallPulseFarm()
 		row.LayoutOrder = nextOrder()
 		row.Parent = page
 		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+		addThemeTarget(row, "BackgroundColor3", "surface")
 		local label = Instance.new("TextLabel")
 		label.Position = UDim2.fromOffset(14, 0)
 		label.Size = UDim2.new(1, -120, 1, 0)
@@ -7220,8 +9012,9 @@ local function pfInstallPulseFarm()
 		value.Font = Enum.Font.GothamBold
 		value.TextSize = 12
 		value.TextXAlignment = Enum.TextXAlignment.Right
-		value.TextColor3 = THEME.accent
+		value.TextColor3 = THEME.accentText or THEME.accent
 		value.Parent = row
+		addThemeTarget(value, "TextColor3", "accentText")
 		local function render()
 			local option = list[selected]
 			value.Text = option and tostring(option.label or option.code) or "-"
@@ -7244,11 +9037,13 @@ local function pfInstallPulseFarm()
 		button.AutoButtonColor = false
 		button.Font = Enum.Font.GothamBold
 		button.TextSize = 13
-		button.TextColor3 = Color3.fromRGB(255, 255, 255)
+		button.TextColor3 = currentContrast
 		button.Text = tostring(options.Text or "")
 		button.LayoutOrder = nextOrder()
 		button.Parent = page
 		Instance.new("UICorner", button).CornerRadius = UDim.new(0, 8)
+		addThemeTarget(button, "BackgroundColor3", "accent")
+		addThemeTarget(button, "TextColor3", "contrast")
 		button.Activated:Connect(function()
 			if type(options.Callback) == "function" then
 				local ok, err = pcall(options.Callback)
@@ -7262,14 +9057,9 @@ local function pfInstallPulseFarm()
 	end
 
 	-- ============================ Environment shim ============================
-	local globals = (type(getgenv) == "function" and getgenv()) or _G
-	local function exec(name)
-		local ok, value = pcall(function() return globals[name] end)
-		if ok and value ~= nil then return value end
-		ok, value = pcall(function() return _G[name] end)
-		return ok and value or nil
-	end
-
+	-- Все API исполнителя идут через Shared.ExecutorCompat: pcall, поиск в getgenv()/_G
+	-- и библиотеках, а при отсутствии функции — nil (код проверяет наличие).
+	local hasFiles = Shared.ExecutorCompat.hasFileApi()
 	local environment = {
 		task = task,
 		os = os,
@@ -7286,18 +9076,16 @@ local function pfInstallPulseFarm()
 		pcall = pcall,
 		require = require,
 		http = game:GetService("HttpService"),
-		_G = _G,
-		getgenv = function() return globals end,
-		isfile = exec("isfile"),
-		readfile = exec("readfile"),
-		writefile = exec("writefile"),
-		isfolder = exec("isfolder"),
-		makefolder = exec("makefolder"),
-		firetouchinterest = exec("firetouchinterest"),
-		syn = exec("syn"),
-		fluxus = exec("fluxus"),
-		http_request = exec("http_request"),
-		request = exec("request"),
+		_G = Shared.ExecutorCompat.getenv(),
+		getgenv = function() return Shared.ExecutorCompat.getenv() end,
+		isfile = hasFiles and function(path) return Shared.ExecutorCompat.isfile(path) end or nil,
+		readfile = hasFiles and function(path) return Shared.ExecutorCompat.readfile(path) end or nil,
+		writefile = hasFiles and function(path, data) return Shared.ExecutorCompat.writefile(path, data) end or nil,
+		isfolder = Shared.ExecutorCompat.findFunction({ "isfolder", "isdir" }, false) and function(path) return Shared.ExecutorCompat.isfolder(path) end or nil,
+		makefolder = Shared.ExecutorCompat.findFunction({ "makefolder", "mkdir" }, false) and function(path) return Shared.ExecutorCompat.makefolder(path) end or nil,
+		firetouchinterest = Shared.ExecutorCompat.hasTouch() and function(a, b, state) return Shared.ExecutorCompat.fireTouch(a, b, state) end or nil,
+		httpRequest = Shared.ExecutorCompat.httpRequest,
+		hasTouch = Shared.ExecutorCompat.hasTouch,
 	}
 
 	-- ============================ Context ============================
@@ -7311,7 +9099,7 @@ local function pfInstallPulseFarm()
 		http = game:GetService("HttpService"),
 		runService = RunService,
 		guiService = game:GetService("GuiService"),
-		coreGui = game:GetService("CoreGui"),
+		coreGui = Shared.ExecutorCompat.coreGui(),
 		translation = {tr = function(value)
 			if value == nil then return nil end
 			return tostring(value)
@@ -8445,6 +10233,8 @@ end
 
 function FarmRuntime.setEnabled(context, state, motion, enabled)
 	state.enabled = enabled
+	-- Угловой таймер: Pulse Auto Farm (включая MapFarm) — один общий источник.
+	Shared.MigratedBridge.farmTimer.set("pulse", enabled == true)
 	local globals = context.environment.getgenv()
 	local antiCoin = globals.__pulseAntiCoinInfo
 	if enabled and globals.__pulseAntiCoin and antiCoin and type(antiCoin.set) == "function" then
@@ -8874,16 +10664,12 @@ function FarmRuntime.Webhook.embed(state, kind, reason)
 end
 
 function FarmRuntime.Webhook.post(state, payload)
-	local environment = state.context.environment
-	local request = environment.syn and environment.syn.request or environment.http_request or environment.request or environment.http and environment.http.request
-	if type(request) ~= "function" then return false, "no http" end
+	if not Shared.ExecutorCompat.hasHttp() then return false, "no http" end
 
 	local body = state.context.http:JSONEncode(payload)
-	local ok, response = pcall(request, {Url = state.cfg.url, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
-	if not ok then return false, tostring(response) end
-
-	local status = type(response) == "table" and tonumber(response.StatusCode or response.status) or 0
-	return status >= 200 and status < 300, status
+	local ok, status = Shared.ExecutorCompat.httpRequest({Url = state.cfg.url, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
+	if not ok then return false, tostring(status) end
+	return true, status
 end
 
 function FarmRuntime.Webhook.send(state, kind, reason)
@@ -9303,6 +11089,9 @@ function RoleFarm.install(context)
 	end)
 	local function stop()
 		state.on.inno, state.on.sheriff, state.on.murder, state.on.exp = false, false, false, false
+		for _, key in ipairs({ "inno", "sheriff", "murder", "exp" }) do
+			Shared.MigratedBridge.farmTimer.set("role_" .. key, false)
+		end
 		RoleFarm.hold(context, state, false)
 		for _, connection in state.conns do pcall(function() connection:Disconnect() end) end
 		globals.__pulseRoleFarmUI = nil
@@ -9323,7 +11112,10 @@ function RoleFarm.controls(context, state)
 	section:Header("Role Farm")
 	for _, option in {{"Innocent Win Farm", "inno"}, {"Sheriff Win Farm", "sheriff"},
 		{"Murderer Kill Farm", "murder"}, {"EXP Farm", "exp"}} do
-		section:Toggle({Text = option[1], Default = false, Callback = function(value) state.on[option[2]] = value end})
+		section:Toggle({Text = option[1], Default = false, Callback = function(value)
+			state.on[option[2]] = value
+			Shared.MigratedBridge.farmTimer.set("role_" .. option[2], value == true)
+		end})
 	end
 	local prestige = {on = false, last = 0, done = 0}
 	state.prestige = prestige
